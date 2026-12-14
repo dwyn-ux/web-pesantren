@@ -13,6 +13,16 @@ try {
 } catch (Throwable $e) {
     error_log('AI default provider gagal dibaca: ' . $e->getMessage());
 }
+
+// Artikel terbit yang bisa dipilih sebagai bahan referensi AI
+$aiRefArticles = [];
+try {
+    $qRefArt = $pdo->prepare("SELECT id, judul FROM artikel WHERE status = 'published' ORDER BY published_at DESC, id DESC LIMIT 100");
+    $qRefArt->execute();
+    $aiRefArticles = $qRefArt->fetchAll();
+} catch (Throwable $e) {
+    error_log('Referensi artikel AI gagal dibaca: ' . $e->getMessage());
+}
 $errors = [];
 $data   = [];
 
@@ -122,7 +132,7 @@ require_once __DIR__ . '/includes/header.php';
 <div class="admin-form-card ai-writer-card">
   <h2 class="admin-form-title">Tulis dengan AI</h2>
   <p class="ai-note">Hasil AI masuk ke editor sebagai draft. Tetap cek fakta dan edit sebelum dipublikasikan. Model per provider bisa diatur di <a href="<?= e(BASE_URL . '/admin/ai') ?>">Model AI</a>.</p>
-  <div class="form-row"><div class="form-group"><label for="aiProvider">Provider</label><select id="aiProvider" class="form-control"><?php foreach (['gemini' => 'Gemini', 'deepseek' => 'DeepSeek', 'openai' => 'OpenAI', 'openrouter' => 'OpenRouter', 'custom' => 'Custom Endpoint'] as $pv => $pl): ?><option value="<?= e($pv) ?>"<?= $aiDefaultProvider === $pv ? ' selected' : '' ?>><?= e($pl) ?></option><?php endforeach; ?></select></div><div class="form-group"><label for="aiTopic">Topik</label><input id="aiTopic" class="form-control" placeholder="Topik artikel, misalnya: manfaat murajaah harian"></div><div class="form-group"><label for="aiTone">Gaya</label><select id="aiTone" class="form-control"><option value="informatif dan hangat">Informatif</option><option value="inspiratif dan menyentuh">Inspiratif</option><option value="formal dan edukatif">Formal</option></select></div><div class="form-group"><label>&nbsp;</label><button type="button" id="aiGenerate" class="btn-sm btn-sm-primary">Generate</button></div></div><div id="aiCustomFields" style="display:none;"><div class="form-row"><div class="form-group"><label for="aiCustomUrl">API URL</label><input id="aiCustomUrl" class="form-control" placeholder="API URL (contoh: https://api.groq.com/openai/v1/chat/completions)"></div><div class="form-group"><label for="aiCustomKey">API Key</label><input id="aiCustomKey" class="form-control" placeholder="API Key" type="password"></div><div class="form-group"><label for="aiCustomModel">Model</label><input id="aiCustomModel" class="form-control" placeholder="Model (contoh: llama-3.1-70b-versatile)"></div></div></div><p id="aiStatus" class="ai-status" role="status"></p>
+  <div class="form-row"><div class="form-group"><label for="aiProvider">Provider</label><select id="aiProvider" class="form-control"><?php foreach (['gemini' => 'Gemini', 'deepseek' => 'DeepSeek', 'openai' => 'OpenAI', 'openrouter' => 'OpenRouter', 'custom' => 'Custom Endpoint'] as $pv => $pl): ?><option value="<?= e($pv) ?>"<?= $aiDefaultProvider === $pv ? ' selected' : '' ?>><?= e($pl) ?></option><?php endforeach; ?></select></div><div class="form-group"><label for="aiTopic">Topik</label><input id="aiTopic" class="form-control" placeholder="Topik artikel, misalnya: manfaat murajaah harian"></div><div class="form-group"><label for="aiTone">Gaya</label><select id="aiTone" class="form-control"><option value="informatif dan hangat">Informatif</option><option value="inspiratif dan menyentuh">Inspiratif</option><option value="formal dan edukatif">Formal</option></select></div><div class="form-group"><label>&nbsp;</label><button type="button" id="aiGenerate" class="btn-sm btn-sm-primary">Generate</button></div></div><div class="form-row"><div class="form-group"><label for="aiRefArtikel">Artikel referensi terbit (opsional)</label><select id="aiRefArtikel" class="form-control"><option value="">Tidak ada</option><?php foreach ($aiRefArticles as $ra): ?><option value="<?= (int) $ra['id'] ?>"><?= e($ra['judul']) ?></option><?php endforeach; ?></select></div><div class="form-group"><label for="aiRefFile">File teks referensi (.txt/.md, maks 1 MB)</label><input type="file" id="aiRefFile" class="form-control" accept=".txt,.md,text/plain"></div></div><div class="form-row"><div class="form-group"><label for="aiRefFoto">Foto referensi (maks 3, 5 MB per foto, untuk OpenAI/OpenRouter/Gemini)</label><input type="file" id="aiRefFoto" class="form-control" accept="image/jpeg,image/png,image/webp" multiple></div><div class="form-group"><label for="aiRefText">Teks atau fakta referensi</label><textarea id="aiRefText" class="form-control" rows="3" placeholder="Contoh: Acara dilaksanakan 12 Desember 2026 di aula pondok, diikuti 120 santri. Tim futsal SMP juara 1 mengalahkan tim SMA dengan skor 3-2."></textarea></div></div><p class="ai-note">Bahan referensi dipakai sebagai satu-satunya sumber fakta. AI dilarang mengarang tanggal, nama, jumlah, dan juara di luar bahan ini.</p><div id="aiCustomFields" style="display:none;"><div class="form-row"><div class="form-group"><label for="aiCustomUrl">API URL</label><input id="aiCustomUrl" class="form-control" placeholder="API URL (contoh: https://api.groq.com/openai/v1/chat/completions)"></div><div class="form-group"><label for="aiCustomKey">API Key</label><input id="aiCustomKey" class="form-control" placeholder="API Key" type="password"></div><div class="form-group"><label for="aiCustomModel">Model</label><input id="aiCustomModel" class="form-control" placeholder="Model (contoh: llama-3.1-70b-versatile)"></div></div></div><p id="aiStatus" class="ai-status" role="status"></p>
 </div>
 
 <?php if (!empty($errors)): ?>
@@ -233,6 +243,31 @@ require_once __DIR__ . '/includes/header.php';
 // Toggle custom fields
 function toggleCustom(){fields.style.display=sel.value==='custom'?'block':'none';}
 sel.addEventListener('change',toggleCustom);toggleCustom();
-b.addEventListener('click',function(){var topic=document.getElementById('aiTopic').value.trim(),status=document.getElementById('aiStatus');if(!topic){status.textContent='Topik wajib diisi.';return;}var provider=sel.value;if(provider==='custom'){var cu=document.getElementById('aiCustomUrl').value.trim(),ck=document.getElementById('aiCustomKey').value.trim();if(!cu||!ck){status.textContent='Custom endpoint: URL dan API Key wajib diisi.';return;}}b.disabled=true;status.textContent='AI sedang menulis...';var body=new FormData();body.append('csrf_token','<?= generateCsrfToken() ?>');body.append('provider',provider);body.append('topic',topic);body.append('tone',document.getElementById('aiTone').value);if(provider==='custom'){body.append('custom_url',document.getElementById('aiCustomUrl').value.trim());body.append('custom_key',document.getElementById('aiCustomKey').value.trim());body.append('custom_model',document.getElementById('aiCustomModel').value.trim());}fetch('<?= BASE_URL ?>/api/generate-article.php',{method:'POST',body:body,credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Gagal');return j;});}).then(function(j){document.getElementById('judul').value=j.article.judul;document.getElementById('ringkasan').value=j.article.ringkasan;var isi=document.getElementById('isi');isi.value=j.article.isi;isi.dispatchEvent(new Event('input'));status.textContent='Draft AI siap. Silakan tinjau dan edit.';}).catch(function(e){status.textContent=e.message;}).finally(function(){b.disabled=false;});});})();
+b.addEventListener('click',function(){
+  var topic=document.getElementById('aiTopic').value.trim(),status=document.getElementById('aiStatus');
+  var refText=document.getElementById('aiRefText'),refFoto=document.getElementById('aiRefFoto'),refFile=document.getElementById('aiRefFile'),refArtikel=document.getElementById('aiRefArtikel');
+  var hasRef=(refText&&refText.value.trim())||(refFoto&&refFoto.files.length)||(refFile&&refFile.files.length)||(refArtikel&&refArtikel.value);
+  if(!topic&&!hasRef){status.textContent='Topik wajib diisi, atau sertakan bahan referensi.';return;}
+  var provider=sel.value;
+  if(provider==='custom'){var cu=document.getElementById('aiCustomUrl').value.trim(),ck=document.getElementById('aiCustomKey').value.trim();if(!cu||!ck){status.textContent='Custom endpoint: URL dan API Key wajib diisi.';return;}}
+  b.disabled=true;status.textContent=hasRef?'AI sedang menulis dari bahan referensi...':'AI sedang menulis...';
+  var body=new FormData();
+  body.append('csrf_token','<?= generateCsrfToken() ?>');body.append('provider',provider);body.append('topic',topic);body.append('tone',document.getElementById('aiTone').value);
+  if(refText)body.append('ref_text',refText.value.trim());
+  if(refArtikel&&refArtikel.value)body.append('ref_artikel_id',refArtikel.value);
+  if(refFile&&refFile.files.length)body.append('ref_file',refFile.files[0]);
+  if(refFoto)for(var i=0;i<refFoto.files.length;i++)body.append('ref_foto[]',refFoto.files[i]);
+  if(provider==='custom'){body.append('custom_url',document.getElementById('aiCustomUrl').value.trim());body.append('custom_key',document.getElementById('aiCustomKey').value.trim());body.append('custom_model',document.getElementById('aiCustomModel').value.trim());}
+  fetch('<?= BASE_URL ?>/api/generate-article.php',{method:'POST',body:body,credentials:'same-origin'})
+    .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Gagal');return j;});})
+    .then(function(j){
+      document.getElementById('judul').value=j.article.judul;
+      document.getElementById('ringkasan').value=j.article.ringkasan;
+      var isi=document.getElementById('isi');isi.value=j.article.isi;isi.dispatchEvent(new Event('input'));
+      status.textContent=(j.warning?j.warning+' ':'')+'Draft AI siap. Silakan tinjau dan edit.';
+    })
+    .catch(function(e){status.textContent=e.message;})
+    .finally(function(){b.disabled=false;});
+});})();
 </script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

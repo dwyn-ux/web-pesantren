@@ -31,9 +31,10 @@ $customModel = trim($_POST['custom_model'] ?? '');
 
 $validProviders = ['openai', 'gemini', 'deepseek', 'openrouter', 'custom'];
 
-if ($topic === '' || !in_array($provider, $validProviders, true)) {
-    jsonResponse(['error' => 'Provider dan topik wajib diisi.'], 422);
+if (!in_array($provider, $validProviders, true)) {
+    jsonResponse(['error' => 'Provider wajib dipilih.'], 422);
 }
+// Topik boleh kosong bila ada bahan referensi, dicek lagi setelah referensi dibaca.
 if ($provider === 'custom' && ($customUrl === '' || $customKey === '')) {
     jsonResponse(['error' => 'Custom endpoint wajib diisi URL dan API key.'], 422);
 }
@@ -60,6 +61,94 @@ if ($provider === 'custom') {
         jsonResponse(['error' => 'Custom endpoint terlalu panjang.'], 422);
     }
     $customUrl = substr($customUrl, 0, 500);
+}
+
+// ── Bahan referensi (artikel terpilih, teks, file teks, foto) ──
+// Bertujuan memberi AI data yang benar: fakta hanya boleh diambil
+// dari bahan ini, bukan karangan model.
+$refSections = [];
+$refImages = []; // [['mime' => string, 'data' => string base64], ...]
+$refDiag = [];
+
+$refText = trim(strip_tags((string) ($_POST['ref_text'] ?? '')));
+if ($refText !== '') {
+    $refSections[] = "Fakta dan catatan dari admin:\n" . $refText;
+    $refDiag[] = 'teks_manual=' . strlen($refText);
+}
+
+$refArtikelId = sanitizeInt($_POST['ref_artikel_id'] ?? 0);
+if ($refArtikelId > 0) {
+    try {
+        $qRef = getDB()->prepare('SELECT judul, ringkasan, isi FROM artikel WHERE id = ?');
+        $qRef->execute([$refArtikelId]);
+        if ($refRow = $qRef->fetch()) {
+            $refSections[] = "Artikel referensi terpilih:\nJudul: " . (string) $refRow['judul']
+                . "\nRingkasan: " . (string) ($refRow['ringkasan'] ?? '')
+                . "\nIsi:\n" . trim(strip_tags((string) ($refRow['isi'] ?? '')));
+            $refDiag[] = 'artikel=' . $refArtikelId;
+        }
+    } catch (Throwable $e) {
+        error_log('[ai-generate] referensi artikel gagal dibaca: ' . $e->getMessage());
+    }
+}
+
+if (!empty($_FILES['ref_file']['name'])) {
+    $fileErrors = validateUpload($_FILES['ref_file'], ['txt', 'md'], ['text/plain', 'text/markdown'], 1048576);
+    if ($fileErrors) {
+        jsonResponse(['error' => 'File referensi teks tidak valid: ' . implode(' ', $fileErrors)], 422);
+    }
+    $fileText = trim(strip_tags((string) file_get_contents($_FILES['ref_file']['tmp_name'])));
+    if ($fileText !== '') {
+        $refSections[] = "File referensi " . sanitizeString((string) $_FILES['ref_file']['name']) . ":\n" . $fileText;
+        $refDiag[] = 'file_teks=' . strlen($fileText);
+    }
+}
+
+$refPhotos = uploadedFilesList($_FILES['ref_foto'] ?? []);
+if (count($refPhotos) > 3) {
+    jsonResponse(['error' => 'Foto referensi maksimal 3 file.'], 422);
+}
+foreach ($refPhotos as $photo) {
+    $photoErrors = validateUpload($photo, ['jpg', 'jpeg', 'png', 'webp'], ['image/jpeg', 'image/png', 'image/webp'], 5242880);
+    if ($photoErrors) {
+        jsonResponse(['error' => 'Foto referensi tidak valid: ' . implode(' ', $photoErrors)], 422);
+    }
+    // Perkecil dan tulis ulang lewat GD agar payload kirim ke AI ringan
+    // dan EXIF/payload tempelan ikut hilang.
+    $tmpDest = tempnam(sys_get_temp_dir(), 'airef');
+    if ($tmpDest !== false && resizeImage((string) $photo['tmp_name'], $tmpDest, 1024, 82)) {
+        $refImages[] = [
+            'mime' => detectMimeType($tmpDest),
+            'data' => base64_encode((string) file_get_contents($tmpDest)),
+        ];
+        $refDiag[] = 'foto=1';
+    }
+    if ($tmpDest !== false && is_file($tmpDest)) {
+        @unlink($tmpDest);
+    }
+}
+
+if ($topic === '' && !$refSections && !$refImages) {
+    jsonResponse(['error' => 'Provider dan topik wajib diisi, atau sertakan bahan referensi.'], 422);
+}
+if ($topic === '') {
+    $topic = 'artikel berdasarkan bahan referensi yang terlampir';
+}
+
+// Gabungkan referensi teks dengan anggaran karakter total agar prompt
+// tidak membengkak dan jawaban tidak terpotong di tengah.
+$refContext = '';
+$refBudget = 12000;
+foreach ($refSections as $section) {
+    if ($refBudget <= 0) {
+        break;
+    }
+    $part = mb_substr($section, 0, $refBudget);
+    $refContext .= ($refContext !== '' ? "\n\n" : '') . $part;
+    $refBudget -= mb_strlen($part);
+}
+if ($refDiag) {
+    error_log('[ai-generate] referensi: provider=' . $provider . ' ' . implode(' ', $refDiag) . ' konteks=' . strlen($refContext) . ' foto=' . count($refImages));
 }
 
 // ── Konfigurasi per provider ────────────────────────────────
@@ -121,12 +210,25 @@ $prompt = "Tulis artikel berbahasa Indonesia untuk website pondok pesantren tent
         . "Isi memakai HTML sederhana (p, h2, h3, ul, li, strong), faktual, ramah, 700-1000 kata, "
         . "tanpa markdown fence. JANGAN sertakan penjelasan, analisis, atau teks apapun di luar JSON.";
 
+if ($refContext !== '' || $refImages) {
+    $prompt .= "\n\nBAHAN REFERENSI RESMI untuk artikel ini. Gunakan fakta HANYA dari bahan ini"
+        . ($refImages ? ' dan dari foto yang terlampir' : '')
+        . ". Jangan mengarang tanggal, nama orang, jumlah peserta, juara, skor, atau kutipan yang tidak ada di bahan. "
+        . "Bila informasi kurang, tulis secara umum tanpa membuat detail baru.\n---\n"
+        . $refContext
+        . "\n---";
+}
+
 // ── Susun payload & header sesuai provider ──────────────────
 if ($provider === 'gemini') {
     // Gemini pakai Google API format (bukan OpenAI-compatible)
     $url = $cfg['url'] . rawurlencode($cfg['model']) . ':generateContent';
+    $parts = [['text' => $prompt]];
+    foreach ($refImages as $img) {
+        $parts[] = ['inline_data' => ['mime_type' => $img['mime'], 'data' => $img['data']]];
+    }
     $payload = [
-        'contents'          => [['parts' => [['text' => $prompt]]]],
+        'contents'          => [['parts' => $parts]],
         'generationConfig'  => ['responseMimeType' => 'application/json', 'maxOutputTokens' => 8192],
     ];
     $headers = [
@@ -151,6 +253,22 @@ if ($provider === 'gemini') {
         'Content-Type: application/json',
         'Authorization: Bearer ' . $cfg['key'],
     ];
+    // Foto referensi hanya dikirim ke provider yang mendukung vision.
+    // Provider teks saja (DeepSeek/Custom umum) mengabaikan foto dengan
+    // catatan di log dan peringatan pada respons sukses.
+    $imagesSkipped = 0;
+    if ($refImages && in_array($provider, ['openai', 'openrouter'], true)) {
+        $contentParts = [['type' => 'text', 'text' => $prompt]];
+        foreach ($refImages as $img) {
+            $contentParts[] = [
+                'type'      => 'image_url',
+                'image_url' => ['url' => 'data:' . $img['mime'] . ';base64,' . $img['data']],
+            ];
+        }
+        $payload['messages'][1]['content'] = $contentParts;
+    } elseif ($refImages) {
+        $imagesSkipped = count($refImages);
+    }
     // Header khusus OpenRouter + otomatis fallback model jika model pertama sibuk
     if ($provider === 'openrouter') {
         $headers[] = 'HTTP-Referer: ' . BASE_URL;
@@ -240,9 +358,20 @@ if ($provider === 'gemini') {
 } else {
     $retryPayload['max_tokens'] = $provider === 'openrouter' ? 20000 : 16000;
     $lastIdx = count($retryPayload['messages']) - 1;
-    $retryPayload['messages'][$lastIdx]['content'] = $prompt
+    $retryText = $prompt
         . ' Jawab langsung dengan JSON diawali { tanpa teks reasoning pada jawaban akhir.'
         . ' Ringkas isi artikel 500 sampai 700 kata agar JSON selesai utuh dalam jatah token.';
+    if (is_array($retryPayload['messages'][$lastIdx]['content'] ?? null)) {
+        // Ada foto terlampir: ubah bagian teksnya saja, jangan hapus foto.
+        foreach ($retryPayload['messages'][$lastIdx]['content'] as $pi => $part) {
+            if (($part['type'] ?? '') === 'text') {
+                $retryPayload['messages'][$lastIdx]['content'][$pi]['text'] = $retryText;
+                break;
+            }
+        }
+    } else {
+        $retryPayload['messages'][$lastIdx]['content'] = $retryText;
+    }
     if ($provider === 'openrouter') {
         $retryPayload['reasoning'] = ['effort' => 'low'];
         $retryPayload['response_format'] = ['type' => 'json_object'];
@@ -301,13 +430,44 @@ if (!is_array($article) || empty($article['isi'])) {
 }
 
 // ── Kirim hasil ke frontend ─────────────────────────────────
-jsonResponse([
+$successPayload = [
     'article' => [
         'judul'     => sanitizeString($article['judul'] ?? $topic),
         'ringkasan' => sanitizeString($article['ringkasan'] ?? ''),
         'isi'       => sanitizeRichHtml($article['isi']),
     ],
-]);
+];
+if (!empty($imagesSkipped)) {
+    $successPayload['warning'] = $imagesSkipped . ' foto referensi tidak dikirim karena provider ' . $provider
+        . ' tidak memakai input gambar pada pengaturan ini. Gunakan OpenRouter, OpenAI, atau Gemini untuk foto.';
+    error_log('[ai-generate] foto dilewati provider=' . $provider . ' jumlah=' . $imagesSkipped);
+}
+jsonResponse($successPayload);
+
+/** Ubah entri $_FILES (tunggal atau multiple) menjadi daftar file tunggal. */
+function uploadedFilesList(array $field): array
+{
+    if (empty($field) || !isset($field['name'])) {
+        return [];
+    }
+    if (!is_array($field['name'])) {
+        return (($field['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) ? [] : [$field];
+    }
+    $list = [];
+    foreach ($field['name'] as $i => $name) {
+        if (($field['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
+        $list[] = [
+            'name'     => $name,
+            'type'     => $field['type'][$i] ?? '',
+            'tmp_name' => $field['tmp_name'][$i] ?? '',
+            'error'    => $field['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+            'size'     => $field['size'][$i] ?? 0,
+        ];
+    }
+    return $list;
+}
 
 /**
  * Deteksi teks rencana internal model, misalnya "Generating Indonesian
