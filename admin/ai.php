@@ -183,7 +183,7 @@ require __DIR__ . '/includes/header.php';
         </div>
 
         <div class="form-group">
-            <label for="aiFallback">Fallback OpenRouter (satu model per baris, dipakai berurutan bila model utama sibuk)</label>
+            <label for="aiFallback">Fallback OpenRouter (satu model per baris. OpenRouter hanya menerima maksimal 3 model sekaligus, jadi hanya model utama dan 2 fallback pertama yang dikirim.)</label>
             <textarea class="form-control ai-fallback" id="aiFallback" name="fallback" rows="5" placeholder="particle-ai/particle-1:free"><?= e(implode("\n", $settings['fallback'])) ?></textarea>
         </div>
 

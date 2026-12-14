@@ -87,6 +87,26 @@ function aiCanonicalModel(string $model): string
     return aiModelAliases()[strtolower(trim($model))] ?? $model;
 }
 
+/**
+ * Daftar model untuk routing OpenRouter. OpenRouter menolak array
+ * `models` lebih dari 3 item (HTTP 400), jadi yang dikirim selalu
+ * maksimal 3: model utama ditambah fallback pertama yang tersedia.
+ */
+function aiOpenRouterModels(string $primary, array $fallback): array
+{
+    $list = [];
+    foreach (array_merge([$primary], $fallback) as $model) {
+        $m = aiSanitizeModel(aiCanonicalModel((string) $model));
+        if ($m !== '' && !in_array($m, $list, true)) {
+            $list[] = $m;
+        }
+        if (count($list) >= 3) {
+            break;
+        }
+    }
+    return $list;
+}
+
 function aiParseFallbacks(string $raw): array
 {
     $list = [];
@@ -275,11 +295,7 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
         if ($provider === 'openrouter') {
             $headers[] = 'HTTP-Referer: ' . BASE_URL;
             $headers[] = 'X-Title: ' . APP_NAME;
-            $list = array_values(array_unique(array_filter(array_merge(
-                [$model],
-                array_map(static fn ($m) => aiSanitizeModel((string) $m), $fallback)
-            ))));
-            $payload['models'] = $list;
+            $payload['models'] = aiOpenRouterModels($model, $fallback);
             unset($payload['model']);
         }
     }

@@ -155,11 +155,8 @@ if ($provider === 'gemini') {
         $headers[] = 'X-Title: ' . APP_NAME;
         $primaryModel = $cfg['model'];
         $configuredFallback = $aiSettings['fallback'] ?? aiDefaultFallbacks();
-        $fallbackList = array_values(array_unique(array_filter(array_merge(
-            [$primaryModel],
-            array_map(static fn ($m) => aiSanitizeModel((string) $m), $configuredFallback)
-        ))));
-        $payload['models'] = $fallbackList;
+        // OpenRouter menolak array models lebih dari 3 item (HTTP 400).
+        $payload['models'] = aiOpenRouterModels($primaryModel, $configuredFallback);
         unset($payload['model']);
     }
 }
