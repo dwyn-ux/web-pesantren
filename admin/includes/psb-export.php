@@ -30,6 +30,8 @@ $labelQuranExp   = [
 $filterInfo = [];
 if (!empty($filterStat)) $filterInfo[] = 'Status: ' . statusLabel($filterStat);
 if (!empty($cari))       $filterInfo[] = 'Cari: ' . $cari;
+if (!empty($filterJenjang)) $filterInfo[] = 'Jenjang: ' . strtoupper($filterJenjang);
+if (!empty($filterJk))      $filterInfo[] = 'Jenis Kelamin: ' . (($filterJk === 'P') ? 'Perempuan' : 'Laki-laki');
 $filterText = $filterInfo ? implode(' | ', $filterInfo) : 'Semua Pendaftar';
 $dateSlug   = date('Ymd-Hi');
 

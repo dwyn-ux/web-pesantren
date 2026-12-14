@@ -64,11 +64,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Filter
 $filterStatus = sanitizeString($_GET['status'] ?? '');
 $filterJalur  = sanitizeString($_GET['jalur'] ?? '');
+$filterJenjang = strtolower(sanitizeString($_GET['jenjang'] ?? ''));
+$filterJk      = strtoupper(sanitizeString($_GET['jenis_kelamin'] ?? ''));
+if (!in_array($filterJenjang, ['smp', 'sma'], true)) $filterJenjang = '';
+if (!in_array($filterJk, ['L', 'P'], true)) $filterJk = '';
 
 $where = ['1=1'];
 $params = [];
 if ($filterStatus) { $where[] = 'p.status = ?'; $params[] = $filterStatus; }
 if ($filterJalur)  { $where[] = 'p.jalur = ?';   $params[] = $filterJalur; }
+if ($filterJenjang) { $where[] = 'p.jenjang = ?'; $params[] = $filterJenjang; }
+if ($filterJk)      { $where[] = 'p.jenis_kelamin = ?'; $params[] = $filterJk; }
 
 $sql = "SELECT p.*, u.email, pg.label AS gelombang_label, pg.tanggal_tes
         FROM pendaftaran p
@@ -118,7 +124,20 @@ $labelStatus = [
                 <option value="<?= $k ?>" <?= $filterJalur === $k ? 'selected' : '' ?>><?= e($v) ?></option>
             <?php endforeach; ?>
         </select>
+        <select name="jenjang" aria-label="Filter jenjang">
+            <option value="">— Semua Jenjang —</option>
+            <option value="smp" <?= $filterJenjang === 'smp' ? 'selected' : '' ?>>SMP</option>
+            <option value="sma" <?= $filterJenjang === 'sma' ? 'selected' : '' ?>>SMA</option>
+        </select>
+        <select name="jenis_kelamin" aria-label="Filter jenis kelamin">
+            <option value="">— Semua Jenis Kelamin —</option>
+            <option value="L" <?= $filterJk === 'L' ? 'selected' : '' ?>>Laki-laki</option>
+            <option value="P" <?= $filterJk === 'P' ? 'selected' : '' ?>>Perempuan</option>
+        </select>
         <button type="submit" class="btn-sm btn-sm-primary">Filter</button>
+        <?php if ($filterJenjang || $filterJk): ?>
+        <a href="<?= e(BASE_URL . '/admin/verifikasi-berkas') ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Reset</a>
+        <?php endif; ?>
     </form>
 
     <?php if (empty($list)): ?>
@@ -131,6 +150,7 @@ $labelStatus = [
                 <th>Nomor</th>
                 <th>Nama</th>
                 <th>Jenjang</th>
+                <th>Jenis Kelamin</th>
                 <th>Jalur</th>
                 <th>Status</th>
                 <th>Gelombang</th>
@@ -144,7 +164,8 @@ $labelStatus = [
                 <td><?= e($r['nama_lengkap']) ?><br>
                     <small class="muted"><?= e($r['email'] ?? '-') ?></small>
                 </td>
-                <td><?= e($r['jenjang']) ?></td>
+                <td><?= e(jenjangLabel($r['jenjang'])) ?></td>
+                <td><?= e(($r['jenis_kelamin'] ?? '') === 'P' ? 'Perempuan' : 'Laki-laki') ?></td>
                 <td>
                     <?= e($labelJalur[$r['jalur']] ?? $r['jalur']) ?>
                     <?php if ($r['jalur_detail']): ?>
@@ -162,7 +183,9 @@ $labelStatus = [
                     <?php
                     $detailUrl = '?detail=' . (int)$r['id']
                         . ($filterStatus !== '' ? '&status=' . urlencode($filterStatus) : '')
-                        . ($filterJalur !== '' ? '&jalur=' . urlencode($filterJalur) : '');
+                        . ($filterJalur !== '' ? '&jalur=' . urlencode($filterJalur) : '')
+                        . ($filterJenjang !== '' ? '&jenjang=' . urlencode($filterJenjang) : '')
+                        . ($filterJk !== '' ? '&jenis_kelamin=' . urlencode($filterJk) : '');
                     ?>
                     <a href="<?= e($detailUrl) ?>" class="btn-sm btn-sm-secondary" style="text-decoration:none;">Detail</a>
                 </td>

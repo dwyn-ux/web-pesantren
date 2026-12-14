@@ -136,10 +136,18 @@ $perHalaman = 20;
 $offset     = paginationOffset($halaman, $perHalaman);
 $filterStat = sanitizeString($_GET['status'] ?? '');
 $cari       = sanitizeString($_GET['cari'] ?? '');
+$filterJenjang = strtolower(sanitizeString($_GET['jenjang'] ?? ''));
+$filterJk      = strtoupper(sanitizeString($_GET['jenis_kelamin'] ?? ''));
 
 $validStatus = ['pending', 'menunggu-verifikasi', 'tes-selesai', 'diterima', 'ditolak', 'daftar-ulang'];
 if ($filterStat && !in_array($filterStat, $validStatus, true)) {
     $filterStat = '';
+}
+if (!in_array($filterJenjang, ['smp', 'sma'], true)) {
+    $filterJenjang = '';
+}
+if (!in_array($filterJk, ['L', 'P'], true)) {
+    $filterJk = '';
 }
 
 $where  = "WHERE 1=1";
@@ -152,6 +160,14 @@ if ($cari) {
     $where    .= " AND (p.nama_lengkap LIKE ? OR p.nomor_daftar LIKE ? OR p.whatsapp LIKE ?)";
     $kw        = '%' . $cari . '%';
     $params[] = $kw; $params[] = $kw; $params[] = $kw;
+}
+if ($filterJenjang) {
+    $where    .= " AND p.jenjang = ?";
+    $params[]  = $filterJenjang;
+}
+if ($filterJk) {
+    $where    .= " AND p.jenis_kelamin = ?";
+    $params[]  = $filterJk;
 }
 
 $exportFmt = sanitizeString($_GET['export'] ?? '');
@@ -180,6 +196,7 @@ $labelJenjang = [
     'smp'              => 'SMP',
     'sma'              => 'SMA',
 ];
+$labelJk = ['L' => 'Laki-laki', 'P' => 'Perempuan'];
 $labelStatus = [];
 foreach ($validStatus as $stKey) {
     $labelStatus[$stKey] = statusLabel($stKey);
@@ -209,12 +226,31 @@ require_once __DIR__ . '/includes/header.php';
                 </option>
                 <?php endforeach; ?>
             </select>
+            <select name="jenjang" onchange="this.form.submit()" aria-label="Filter jenjang">
+                <option value="">Semua Jenjang</option>
+                <?php foreach ($labelJenjang as $val => $lbl): ?>
+                <option value="<?= e($val) ?>" <?= $filterJenjang === $val ? 'selected' : '' ?>>
+                    <?= e($lbl) ?>
+                </option>
+                <?php endforeach; ?>
+            </select>
+            <select name="jenis_kelamin" onchange="this.form.submit()" aria-label="Filter jenis kelamin">
+                <option value="">Semua Jenis Kelamin</option>
+                <?php foreach ($labelJk as $val => $lbl): ?>
+                <option value="<?= e($val) ?>" <?= $filterJk === $val ? 'selected' : '' ?>>
+                    <?= e($lbl) ?>
+                </option>
+                <?php endforeach; ?>
+            </select>
             <button type="submit" class="btn-sm btn-sm-primary">Cari</button>
-            <?php if ($cari || $filterStat): ?>
+            <?php if ($cari || $filterStat || $filterJenjang || $filterJk): ?>
             <a href="<?= e(BASE_URL . '/admin/psb') ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Reset</a>
             <?php endif; ?>
             <?php
-            $expQ = ($filterStat ? '&status=' . urlencode($filterStat) : '') . ($cari ? '&cari=' . urlencode($cari) : '');
+            $expQ = ($filterStat ? '&status=' . urlencode($filterStat) : '')
+                . ($cari ? '&cari=' . urlencode($cari) : '')
+                . ($filterJenjang ? '&jenjang=' . urlencode($filterJenjang) : '')
+                . ($filterJk ? '&jenis_kelamin=' . urlencode($filterJk) : '');
             ?>
             <a href="<?= e(BASE_URL . '/admin/psb?export=excel' . $expQ) ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Export Excel</a>
             <a href="<?= e(BASE_URL . '/admin/psb?export=pdf' . $expQ) ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Export PDF</a>
@@ -228,6 +264,7 @@ require_once __DIR__ . '/includes/header.php';
                 <th>Nomor</th>
                 <th>Nama Calon Santri</th>
                 <th>Jenjang</th>
+                <th>Jenis Kelamin</th>
                 <th>Jalur</th>
                 <th>WhatsApp</th>
                 <th>Tanggal Daftar</th>
@@ -237,7 +274,7 @@ require_once __DIR__ . '/includes/header.php';
         </thead>
         <tbody>
             <?php if (empty($pendaftaran)): ?>
-            <tr><td colspan="8" class="table-empty">Tidak ada data pendaftaran.</td></tr>
+            <tr><td colspan="9" class="table-empty">Tidak ada data pendaftaran.</td></tr>
             <?php else: ?>
             <?php foreach ($pendaftaran as $p): ?>
             <tr>
@@ -249,6 +286,7 @@ require_once __DIR__ . '/includes/header.php';
                     </span>
                 </td>
                 <td><?= e($labelJenjang[$p['jenjang']] ?? $p['jenjang']) ?></td>
+                <td><?= e($labelJk[$p['jenis_kelamin']] ?? $p['jenis_kelamin']) ?></td>
                 <td>
                     <?php if (($p['jalur'] ?? 'reguler') !== 'reguler'): ?>
                     <span class="badge badge-pending">
@@ -305,7 +343,7 @@ require_once __DIR__ . '/includes/header.php';
             </tr>
             <!-- Detail row (hidden) -->
             <tr id="detail-<?= $p['id'] ?>" hidden>
-                <td colspan="8">
+                <td colspan="9">
                     <div class="detail-grid">
                         <div>
                             <strong>Orang Tua</strong><br>
@@ -438,23 +476,27 @@ require_once __DIR__ . '/includes/header.php';
 
     <!-- Pagination -->
     <?php if ($totalHalaman > 1): ?>
+    <?php $filterQs = ($filterStat ? '&status=' . urlencode($filterStat) : '')
+        . ($cari ? '&cari=' . urlencode($cari) : '')
+        . ($filterJenjang ? '&jenjang=' . urlencode($filterJenjang) : '')
+        . ($filterJk ? '&jenis_kelamin=' . urlencode($filterJk) : ''); ?>
     <div class="admin-pagination">
         <span>Halaman <?= $halaman ?> dari <?= $totalHalaman ?> (<?= $total ?> data)</span>
         <ul>
             <?php if ($halaman > 1): ?>
-            <li><a href="?halaman=<?= $halaman - 1 ?><?= $filterStat ? '&status=' . urlencode($filterStat) : '' ?><?= $cari ? '&cari=' . urlencode($cari) : '' ?>">&laquo;</a></li>
+            <li><a href="?halaman=<?= $halaman - 1 ?><?= $filterQs ?>">&laquo;</a></li>
             <?php endif; ?>
             <?php for ($p = max(1, $halaman - 2); $p <= min($totalHalaman, $halaman + 2); $p++): ?>
             <li>
                 <?php if ($p === $halaman): ?>
                 <span aria-current="page"><?= $p ?></span>
                 <?php else: ?>
-                <a href="?halaman=<?= $p ?><?= $filterStat ? '&status=' . urlencode($filterStat) : '' ?><?= $cari ? '&cari=' . urlencode($cari) : '' ?>"><?= $p ?></a>
+                <a href="?halaman=<?= $p ?><?= $filterQs ?>"><?= $p ?></a>
                 <?php endif; ?>
             </li>
             <?php endfor; ?>
             <?php if ($halaman < $totalHalaman): ?>
-            <li><a href="?halaman=<?= $halaman + 1 ?><?= $filterStat ? '&status=' . urlencode($filterStat) : '' ?><?= $cari ? '&cari=' . urlencode($cari) : '' ?>">&raquo;</a></li>
+            <li><a href="?halaman=<?= $halaman + 1 ?><?= $filterQs ?>">&raquo;</a></li>
             <?php endif; ?>
         </ul>
     </div>
