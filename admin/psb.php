@@ -232,13 +232,28 @@ require_once __DIR__ . '/includes/header.php';
 ?>
 
 <!-- Filter & search -->
-<div class="admin-table-wrap">
-    <div class="table-head">
-        <h2>Data Pendaftar (<?= $total ?>)</h2>
-        <form method="GET" action="<?= e(BASE_URL . '/admin/psb') ?>" class="filter-toolbar">
-            <input type="search" name="cari" placeholder="Cari nama / nomor..."
+<div class="admin-table-wrap psb-wrap">
+    <?php
+    $expQ = ($filterStat ? '&status=' . urlencode($filterStat) : '')
+        . ($cari ? '&cari=' . urlencode($cari) : '')
+        . ($filterJenjang ? '&jenjang=' . urlencode($filterJenjang) : '')
+        . ($filterJk ? '&jenis_kelamin=' . urlencode($filterJk) : '');
+    ?>
+    <div class="psb-head">
+        <div class="psb-title">
+            <h2>Data Pendaftar</h2>
+            <span class="psb-count"><?= $total ?> data</span>
+        </div>
+        <div class="psb-export">
+            <a href="<?= e(BASE_URL . '/admin/psb?export=excel' . $expQ) ?>" class="btn-sm btn-sm-secondary">Export Excel</a>
+            <a href="<?= e(BASE_URL . '/admin/psb?export=pdf' . $expQ) ?>" class="btn-sm btn-sm-secondary">Export PDF</a>
+        </div>
+    </div>
+    <div class="table-head psb-filters">
+        <form method="GET" action="<?= e(BASE_URL . '/admin/psb') ?>" class="filter-toolbar psb-filter-form">
+            <input type="search" name="cari" class="psb-search" aria-label="Cari pendaftar" placeholder="Cari nama, nomor daftar, atau WA..."
                    value="<?= e($cari) ?>" maxlength="100">
-            <select name="status" onchange="this.form.submit()">
+            <select name="status" onchange="this.form.submit()" aria-label="Filter status">
                 <option value="">Semua Status</option>
                 <?php foreach ($labelStatus as $val => $lbl): ?>
                 <option value="<?= e($val) ?>" <?= $filterStat === $val ? 'selected' : '' ?>>
@@ -262,95 +277,86 @@ require_once __DIR__ . '/includes/header.php';
                 </option>
                 <?php endforeach; ?>
             </select>
-            <button type="submit" class="btn-sm btn-sm-primary">Cari</button>
+            <button type="submit" class="btn-sm btn-sm-primary psb-filter-btn">Cari</button>
             <?php if ($cari || $filterStat || $filterJenjang || $filterJk): ?>
-            <a href="<?= e(BASE_URL . '/admin/psb') ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Reset</a>
+            <a href="<?= e(BASE_URL . '/admin/psb') ?>" class="btn-sm btn-sm-secondary psb-filter-btn">Reset</a>
             <?php endif; ?>
-            <?php
-            $expQ = ($filterStat ? '&status=' . urlencode($filterStat) : '')
-                . ($cari ? '&cari=' . urlencode($cari) : '')
-                . ($filterJenjang ? '&jenjang=' . urlencode($filterJenjang) : '')
-                . ($filterJk ? '&jenis_kelamin=' . urlencode($filterJk) : '');
-            ?>
-            <a href="<?= e(BASE_URL . '/admin/psb?export=excel' . $expQ) ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Export Excel</a>
-            <a href="<?= e(BASE_URL . '/admin/psb?export=pdf' . $expQ) ?>" style="text-decoration:none;" class="btn-sm btn-sm-secondary">Export PDF</a>
         </form>
     </div>
 
-    <div style="overflow-x:auto;">
-    <table class="admin-table">
+    <div class="psb-scroll">
+    <table class="admin-table psb-table">
         <thead>
             <tr>
-                <th>Nomor</th>
                 <th>Nama Calon Santri</th>
                 <th>Jenjang</th>
-                <th>Jenis Kelamin</th>
                 <th>Jalur</th>
-                <th>WhatsApp</th>
-                <th>Tanggal Daftar</th>
+                <th>Kontak WA</th>
                 <th>Status</th>
                 <th>Aksi</th>
             </tr>
         </thead>
         <tbody>
             <?php if (empty($pendaftaran)): ?>
-            <tr><td colspan="9" class="table-empty">Tidak ada data pendaftaran.</td></tr>
+            <tr><td colspan="6" class="table-empty">
+                <strong>Tidak ada pendaftar yang cocok.</strong><br>
+                <span class="muted">Ubah kata kunci atau filter, lalu tekan Cari.</span>
+                <?php if ($cari || $filterStat || $filterJenjang || $filterJk): ?><br>
+                <a href="<?= e(BASE_URL . '/admin/psb') ?>" class="btn-sm btn-sm-secondary" style="margin-top:10px;">Reset filter</a>
+                <?php endif; ?>
+            </td></tr>
             <?php else: ?>
             <?php foreach ($pendaftaran as $p): ?>
             <?php $fuOptions = waFollowupOptions($pdo, $p); ?>
-            <tr>
-                <td><strong><?= e($p['nomor_daftar']) ?></strong></td>
-                <td>
-                    <div style="display:flex;align-items:flex-start;gap:8px;">
-                        <div>
-                            <strong><?= e($p['nama_lengkap']) ?></strong><br>
-                            <span class="muted">
-                                <?= e($p['tempat_lahir']) ?>, <?= $p['tanggal_lahir'] ? e(formatTanggal($p['tanggal_lahir'])) : '-' ?>
-                            </span>
-                        </div>
-                        <select class="fu-select" aria-label="Follow up WA <?= e($p['nama_lengkap']) ?>"
-                                data-id="<?= (int) $p['id'] ?>"
-                                data-nomor="<?= e($p['whatsapp'] ?: ($p['hp_ortu'] ?? '')) ?>"
-                                onchange="followUpWa(this)">
-                            <option value="">Follow Up ▾</option>
-                            <?php foreach ($fuOptions as $fu): ?>
-                            <option value="<?= e($fu['url']) ?>" data-pesan="<?= e($fu['pesan']) ?>"><?= e($fu['label']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
+            <tr class="psb-row">
+                <td class="psb-name-cell">
+                    <div class="psb-name"><?= e($p['nama_lengkap']) ?></div>
+                    <div class="psb-sub"><span class="psb-nomor"><?= e($p['nomor_daftar']) ?></span></div>
+                    <div class="psb-sub muted"><?= e($p['tempat_lahir']) ?>, <?= $p['tanggal_lahir'] ? e(formatTanggal($p['tanggal_lahir'])) : '-' ?></div>
                 </td>
-                <td><?= e($labelJenjang[$p['jenjang']] ?? $p['jenjang']) ?></td>
-                <td><?= e($labelJk[$p['jenis_kelamin']] ?? $p['jenis_kelamin']) ?></td>
+                <td class="psb-jenjang-cell">
+                    <span class="psb-jenjang"><?= e($labelJenjang[strtolower((string) ($p['jenjang'] ?? ''))] ?? strtoupper((string) ($p['jenjang'] ?? '-'))) ?></span>
+                    <div class="psb-sub muted"><?= e($labelJk[$p['jenis_kelamin']] ?? $p['jenis_kelamin']) ?></div>
+                </td>
                 <td>
                     <?php if (($p['jalur'] ?? 'reguler') !== 'reguler'): ?>
                     <span class="badge badge-pending">
                         <?= e(jalurPendaftaran()[$p['jalur']] ?? $p['jalur']) ?>
                     </span>
-                    <?php if (in_array($p['jalur'], jalurPerluVerifikasi(), true) && $p['jalur_status'] !== 'none'): ?><br>
-                    <span class="muted">
+                    <?php if (in_array($p['jalur'], jalurPerluVerifikasi(), true) && $p['jalur_status'] !== 'none'): ?>
+                    <div class="psb-sub muted">
                         <?= e(jalurStatusLabel($p['jalur_status'])) ?><?= $p['jalur_status'] === 'disetujui' && $p['jalur_potongan'] !== null ? ' (' . e($formatPersen($p['jalur_potongan'])) . '%)' : '' ?>
-                    </span>
+                    </div>
                     <?php endif; ?>
                     <?php else: ?>
-                    <span class="muted">—</span>
+                    <span class="muted">Reguler</span>
                     <?php endif; ?>
                 </td>
-                <td>
-                    <a href="https://wa.me/<?= e(preg_replace('/^0/', '62', preg_replace('/\D/', '', $p['whatsapp']))) ?>"
+                <td class="psb-wa-cell">
+                    <a class="psb-wa-number" href="https://wa.me/<?= e(preg_replace('/^0/', '62', preg_replace('/\D/', '', $p['whatsapp']))) ?>"
                        target="_blank" rel="noopener noreferrer">
-                        <?= e($p['whatsapp']) ?>
+                        <?= e($p['whatsapp'] ?: '-') ?>
                     </a>
+                    <select class="fu-select psb-fu" aria-label="Follow up WA <?= e($p['nama_lengkap']) ?>"
+                            data-id="<?= (int) $p['id'] ?>"
+                            data-nomor="<?= e($p['whatsapp'] ?: ($p['hp_ortu'] ?? '')) ?>"
+                            onchange="followUpWa(this)">
+                        <option value="">Follow Up WA</option>
+                        <?php foreach ($fuOptions as $fu): ?>
+                        <option value="<?= e($fu['url']) ?>" data-pesan="<?= e($fu['pesan']) ?>"><?= e($fu['label']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </td>
-                <td><?= e(formatTanggal($p['created_at'])) ?></td>
-                <td>
+                <td class="psb-status-cell">
                     <span class="badge badge-<?= e($p['status']) ?>">
                         <?= e($labelStatus[$p['status']] ?? $p['status']) ?>
                     </span>
+                    <div class="psb-sub muted"><?= e(formatTanggal($p['created_at'])) ?></div>
                 </td>
-                <td>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <td class="psb-aksi-cell">
+                    <div class="psb-aksi">
                         <?php if (in_array($p['status'], ['pending', 'menunggu-verifikasi', 'tes-selesai'], true)): ?>
-                        <form method="post" action="<?= e(BASE_URL . '/admin/psb') ?>" style="display:inline;"
+                        <form method="post" action="<?= e(BASE_URL . '/admin/psb') ?>" class="psb-aksi-form"
                               data-confirm="Terima santri <?= e($p['nama_lengkap']) ?> dan buat tagihan pendaftaran?">
                             <input type="hidden" name="csrf_token" value="<?= generateCsrfToken() ?>">
                             <input type="hidden" name="action" value="terima_santri">
@@ -367,17 +373,17 @@ require_once __DIR__ . '/includes/header.php';
                             Ubah Status
                         </button>
                         <a href="<?= e(BASE_URL . '/kartu-santri?id=' . (int) $p['id']) ?>" target="_blank" rel="noopener"
-                           class="btn-sm btn-sm-secondary" style="text-decoration:none;">Kartu Santri</a>
-                        <button type="button" class="btn-sm btn-sm-secondary"
-                                onclick="openPsbDetail(<?= (int) $p['id'] ?>)">
+                           class="btn-sm btn-sm-secondary">Kartu Santri</a>
+                        <button type="button" class="btn-sm btn-sm-secondary" aria-expanded="false" aria-controls="detail-<?= (int) $p['id'] ?>"
+                                onclick="openPsbDetail(<?= (int) $p['id'] ?>, this)">
                             Detail
                         </button>
                     </div>
                 </td>
             </tr>
             <!-- Detail row (hidden) -->
-            <tr id="detail-<?= $p['id'] ?>" hidden>
-                <td colspan="9">
+            <tr id="detail-<?= $p['id'] ?>" class="psb-detail-row" hidden>
+                <td colspan="6">
                     <div class="detail-grid">
                         <div>
                             <strong>Orang Tua</strong><br>
@@ -583,9 +589,15 @@ function closePsbModal() {
     modal.setAttribute('hidden', '');
     modal.style.display = 'none';
 }
-function openPsbDetail(id) {
+function openPsbDetail(id, btn) {
     var row = document.getElementById('detail-' + id);
-    if (row) { row.hidden = !row.hidden; }
+    if (row) {
+        row.hidden = !row.hidden;
+        if (btn) {
+            btn.setAttribute('aria-expanded', !row.hidden);
+            btn.textContent = row.hidden ? 'Detail' : 'Tutup';
+        }
+    }
 }
 function followUpWa(sel) {
     var url = sel.value;
