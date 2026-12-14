@@ -92,6 +92,14 @@ $sumberLabel = [
     'bawaan'  => 'Bawaan',
 ];
 
+// Slug resmi per provider untuk saran isian, supaya tidak tertukar antarpenyedia.
+$aiSuggest = [
+    'openai'     => ['gpt-4.1-mini', 'gpt-4o-mini'],
+    'deepseek'   => ['deepseek-chat', 'deepseek-reasoner'],
+    'openrouter' => ['meta/muse-ember-1.1:free', 'particle-ai/particle-1:free', 'nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'],
+    'gemini'     => ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+];
+
 $adminTitle = 'Model AI';
 $adminPage  = 'admin/ai';
 require __DIR__ . '/includes/header.php';
@@ -125,9 +133,17 @@ require __DIR__ . '/includes/header.php';
                     <td class="ai-provider-cell"><strong><?= e($meta['label']) ?></strong></td>
                     <td>
                         <label class="ai-sr-only" for="ai-model-<?= e($code) ?>">Model <?= e($meta['label']) ?></label>
-                        <input class="form-control" id="ai-model-<?= e($code) ?>" name="model_<?= e($code) ?>"
+                        <input class="form-control" id="ai-model-<?= e($code) ?>" name="model_<?= e($code) ?>" list="ai-suggest-<?= e($code) ?>"
                                value="<?= e($settings['admin_models'][$code] ?? '') ?>" maxlength="100" autocomplete="off"
                                placeholder="<?= e($meta['model_bawaan']) ?>">
+                        <datalist id="ai-suggest-<?= e($code) ?>">
+                            <?php foreach (($aiSuggest[$code] ?? []) as $slug): ?>
+                            <option value="<?= e($slug) ?>"></option>
+                            <?php endforeach; ?>
+                        </datalist>
+                        <?php if ($code === 'openrouter'): ?>
+                        <div class="muted" style="font-size:11px;margin-top:4px;">Slug free Muse Ember di OpenRouter: <span class="ai-mono">meta/muse-ember-1.1:free</span></div>
+                        <?php endif; ?>
                         <?php if (($settings['admin_models'][$code] ?? '') === ''): ?>
                         <div class="muted" style="font-size:11px;margin-top:4px;">Efektif saat ini: <span class="ai-mono"><?= e($settings['models'][$code]) ?></span> (<?= e($sumberLabel[$settings['sumber'][$code]] ?? '') ?>)</div>
                         <?php endif; ?>

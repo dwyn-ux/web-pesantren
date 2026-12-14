@@ -64,11 +64,34 @@ function aiSanitizeModel(string $model): string
     return $model;
 }
 
+/**
+ * Alias slug yang sering tertukar antarpenyedia. Contohnya model free
+ * Muse Ember: di OpenCode slugnya muse-ember-1.1-free, sedangkan di
+ * katalog OpenRouter slug resminya meta/muse-ember-1.1:free. Tanpa
+ * pemetaan ini, slug OpenCode yang ditempel ke OpenRouter selalu 404.
+ */
+function aiModelAliases(): array
+{
+    return [
+        'muse-ember-1.1-free'          => 'meta/muse-ember-1.1:free',
+        'muse-ember-free'              => 'meta/muse-ember-1.1:free',
+        'muse-ember-1.1'               => 'meta/muse-ember-1.1:free',
+        'opencode/muse-ember-1.1-free' => 'meta/muse-ember-1.1:free',
+        'opencode/muse-ember-1.1'      => 'meta/muse-ember-1.1:free',
+        'meta/muse-ember-1.1'          => 'meta/muse-ember-1.1:free',
+    ];
+}
+
+function aiCanonicalModel(string $model): string
+{
+    return aiModelAliases()[strtolower(trim($model))] ?? $model;
+}
+
 function aiParseFallbacks(string $raw): array
 {
     $list = [];
     foreach (preg_split('/\r?\n/', $raw) ?: [] as $line) {
-        $m = aiSanitizeModel($line);
+        $m = aiSanitizeModel(aiCanonicalModel($line));
         if ($m !== '' && !in_array($m, $list, true)) {
             $list[] = $m;
         }
@@ -103,9 +126,9 @@ function aiGetSettings(PDO $pdo): array
     $sumber = [];
     $adminModels = [];
     foreach (aiProviders() as $code => $meta) {
-        $admin = aiSanitizeModel($db['ai_' . $code . '_model'] ?? '');
+        $admin = aiSanitizeModel(aiCanonicalModel($db['ai_' . $code . '_model'] ?? ''));
         $adminModels[$code] = $admin;
-        $env   = aiSanitizeModel((string) ($_ENV[$meta['model_env']] ?? ''));
+        $env   = aiSanitizeModel(aiCanonicalModel((string) ($_ENV[$meta['model_env']] ?? '')));
         if ($admin !== '') {
             $models[$code] = $admin;
             $sumber[$code] = 'admin';
@@ -159,7 +182,7 @@ function aiSaveSettings(PDO $pdo, array $input): array
     $rows = [];
 
     foreach (aiProviders() as $code => $meta) {
-        $raw = trim((string) ($input['model_' . $code] ?? ''));
+        $raw = aiCanonicalModel(trim((string) ($input['model_' . $code] ?? '')));
         if ($raw !== '' && aiSanitizeModel($raw) === '') {
             $errors[] = 'Model ' . $meta['label'] . ' tidak valid (maks 100 karakter, hanya huruf, angka, dan tanda ._-/:).';
             continue;
@@ -221,7 +244,7 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
         return $base;
     }
 
-    $model = aiSanitizeModel($model) ?: $meta['model_bawaan'];
+    $model = aiSanitizeModel(aiCanonicalModel($model)) ?: $meta['model_bawaan'];
     $base['model'] = $model;
 
     $key = trim((string) ($_ENV[$meta['key_env']] ?? ''));
@@ -235,7 +258,7 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
         $url = $meta['url'] . rawurlencode($model) . ':generateContent';
         $payload = [
             'contents'         => [['parts' => [['text' => $prompt]]]],
-            'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 32],
+            'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 256],
         ];
         $headers = ['Content-Type: application/json', 'x-goog-api-key: ' . $key];
     } else {
@@ -244,7 +267,9 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
             'model'       => $model,
             'messages'    => [['role' => 'user', 'content' => $prompt]],
             'temperature' => 0,
-            'max_tokens'  => 64,
+            // Model reasoning (termasuk Muse Ember) memakai sebagian token
+            // untuk berpikir, jadi jatah kecil membuat jawaban tampak kosong.
+            'max_tokens'  => 512,
         ];
         $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . $key];
         if ($provider === 'openrouter') {
@@ -288,6 +313,12 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
         $base['pesan'] = $curlError !== ''
             ? 'Tidak bisa menghubungi server provider: ' . $curlError
             : 'Provider menolak permintaan (HTTP ' . $status . '). ' . ($detail !== '' ? $detail : 'Periksa API key dan nama model.');
+        if ($provider === 'openrouter' && $status === 404) {
+            $base['pesan'] .= ' Untuk model free, pastikan slug persis dari katalog OpenRouter (contoh: meta/muse-ember-1.1:free) dan akun OpenRouter mengizinkan routing model free pada pengaturan data/provider akun tersebut.';
+        }
+        if ($provider === 'openrouter' && $status === 429) {
+            $base['pesan'] .= ' Kuota free OpenRouter sedang penuh atau rate limit tercapai. Tunggu sebentar lalu tes lagi, atau tambahkan fallback lain.';
+        }
         return $base;
     }
 
@@ -306,6 +337,6 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
     $base['ok'] = $text !== '';
     $base['pesan'] = $base['ok']
         ? 'Terhubung. Jawaban model: "' . mb_substr($text, 0, 120) . '"'
-        : 'Terhubung, tetapi jawaban model kosong. Coba model lain.';
+        : 'Terhubung, tetapi jawaban model kosong. Kemungkinan token habis untuk reasoning sebelum menjawab. Coba tes lagi.';
     return $base;
 }
