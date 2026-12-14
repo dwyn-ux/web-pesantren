@@ -127,7 +127,7 @@ if ($provider === 'gemini') {
     $url = $cfg['url'] . rawurlencode($cfg['model']) . ':generateContent';
     $payload = [
         'contents'          => [['parts' => [['text' => $prompt]]]],
-        'generationConfig'  => ['responseMimeType' => 'application/json'],
+        'generationConfig'  => ['responseMimeType' => 'application/json', 'maxOutputTokens' => 8192],
     ];
     $headers = [
         'Content-Type: application/json',
@@ -143,7 +143,9 @@ if ($provider === 'gemini') {
             ['role' => 'user',   'content' => $prompt],
         ],
         'temperature' => 0.7,
-        'max_tokens'  => 4000,
+        // Model reasoning memakai sebagian jatah token untuk berpikir,
+        // jadi artikel JSON butuh ruang lebih besar dari jawaban biasa.
+        'max_tokens'  => $provider === 'openrouter' ? 12000 : 8000,
     ];
     $headers = [
         'Content-Type: application/json',
@@ -161,55 +163,140 @@ if ($provider === 'gemini') {
     }
 }
 
-// ── Kirim request ke AI ─────────────────────────────────────
-$ch = curl_init($url);
-curl_setopt_array($ch, [
-    CURLOPT_POST           => true,
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_HTTPHEADER     => $headers,
-    CURLOPT_POSTFIELDS     => json_encode($payload),
-    CURLOPT_TIMEOUT        => 60,
-    CURLOPT_CONNECTTIMEOUT => 15,
-    CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
-    CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-    CURLOPT_FOLLOWLOCATION => false,
-]);
+// ── Kirim request ke AI (maksimal 2 percobaan) ──────────────
+// Percobaan kedua khusus untuk model reasoning: token diperbesar,
+// isi diminta lebih ringkas, dan untuk OpenRouter reasoning effort
+// diturunkan agar jatah token tidak habis untuk berpikir.
+$aiSend = static function (array $payloadToSend) use ($url, $headers): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_POSTFIELDS     => json_encode($payloadToSend),
+        CURLOPT_TIMEOUT        => 120,
+        CURLOPT_CONNECTTIMEOUT => 15,
+        CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_FOLLOWLOCATION => false,
+    ]);
+    $rawToSend = curl_exec($ch);
+    $statusToSend = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $errorToSend = curl_error($ch);
+    curl_close($ch);
+    return [$rawToSend, $statusToSend, $errorToSend];
+};
 
-$raw       = curl_exec($ch);
-$status    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-$curlError = curl_error($ch);
-curl_close($ch);
-
-if ($raw === false || $status < 200 || $status >= 300) {
-    $detail = '';
-    if (!empty($raw)) {
-        $errObj = json_decode($raw, true);
-        $detail = $errObj['error']['message'] ?? (is_string($errObj['error'] ?? null) ? $errObj['error'] : '');
+// Ambil teks jawaban dari berbagai bentuk respons provider.
+$aiExtract = static function ($response) use ($provider): array {
+    $text = '';
+    $reasoningText = '';
+    $finish = '';
+    $modelUsed = '';
+    if (!is_array($response)) {
+        return ['', '', '', ''];
     }
-    jsonResponse([
-        'error' => 'Permintaan AI gagal'
-            . ($curlError ? ': ' . $curlError : ($detail ? ': ' . $detail : '. Periksa API key/model (HTTP ' . $status . ').'))
-    ], 502);
-}
+    if ($provider === 'gemini') {
+        $text = (string) ($response['candidates'][0]['content']['parts'][0]['text'] ?? '');
+        $finish = (string) ($response['candidates'][0]['finishReason'] ?? '');
+        $modelUsed = (string) ($response['modelVersion'] ?? '');
+    } else {
+        $choice = $response['choices'][0] ?? [];
+        $finish = (string) ($choice['finish_reason'] ?? '');
+        $modelUsed = (string) ($choice['model'] ?? $response['model'] ?? '');
+        $msg = $choice['message'] ?? [];
+        $content = $msg['content'] ?? '';
+        if (is_array($content)) {
+            // Sebagian provider mengembalikan content sebagai array part.
+            $parts = [];
+            foreach ($content as $part) {
+                if (is_array($part)) {
+                    $parts[] = (string) ($part['text'] ?? $part['content'] ?? '');
+                }
+            }
+            $content = implode('', $parts);
+        }
+        $text = (string) $content;
+        if (is_string($msg['reasoning'] ?? null)) {
+            $reasoningText = $msg['reasoning'];
+        }
+        foreach (($msg['reasoning_details'] ?? []) as $detail) {
+            if (is_array($detail) && isset($detail['text'])) {
+                $reasoningText .= (string) $detail['text'];
+            }
+        }
+        if ($text === '') {
+            $text = $reasoningText;
+        }
+    }
+    return [$text, $reasoningText, $finish, $modelUsed];
+};
 
-// ── Parse response AI ───────────────────────────────────────
-$response = json_decode($raw, true);
-
-// Gemini beda struktur response
+$retryPayload = $payload;
 if ($provider === 'gemini') {
-    $text = $response['candidates'][0]['content']['parts'][0]['text'] ?? '';
+    $retryPayload['generationConfig']['maxOutputTokens'] = 16384;
+    $retryPayload['contents'][0]['parts'][0]['text'] = $prompt
+        . ' Ringkas isi artikel 500 sampai 700 kata agar JSON selesai utuh dalam jatah token.';
 } else {
-    $msg  = $response['choices'][0]['message'] ?? [];
-    $text = $msg['content'] ?? '';
-    // Jika content kosong tetapi ada reasoning yang berisi teks/JSON
-    if ($text === '' && !empty($msg['reasoning'])) {
-        $text = $msg['reasoning'];
+    $retryPayload['max_tokens'] = $provider === 'openrouter' ? 20000 : 16000;
+    $lastIdx = count($retryPayload['messages']) - 1;
+    $retryPayload['messages'][$lastIdx]['content'] = $prompt
+        . ' Jawab langsung dengan JSON diawali { tanpa teks reasoning pada jawaban akhir.'
+        . ' Ringkas isi artikel 500 sampai 700 kata agar JSON selesai utuh dalam jatah token.';
+    if ($provider === 'openrouter') {
+        $retryPayload['reasoning'] = ['effort' => 'low'];
     }
 }
 
-$article = parseAiArticleJson($text, $topic);
+$article = null;
+$lastDiag = '';
+foreach ([$payload, $retryPayload] as $attemptIdx => $attemptPayload) {
+    [$raw, $status, $curlError] = $aiSend($attemptPayload);
+
+    if ($raw === false || $status < 200 || $status >= 300) {
+        $detail = '';
+        if (!empty($raw)) {
+            $errObj = json_decode((string) $raw, true);
+            $detail = $errObj['error']['message'] ?? (is_string($errObj['error'] ?? null) ? $errObj['error'] : '');
+        }
+        jsonResponse([
+            'error' => 'Permintaan AI gagal'
+                . ($curlError ? ': ' . $curlError : ($detail ? ': ' . $detail : '. Periksa API key/model (HTTP ' . $status . ').'))
+        ], 502);
+    }
+
+    $response = json_decode((string) $raw, true);
+    [$text, $reasoningText, $finish, $modelUsed] = $aiExtract($response);
+    $parsed = parseAiArticleJson((string) $text, $topic);
+
+    // Diagnosis selalu masuk log server agar kasus seperti ini jelas
+    // penyebabnya (kosong, terpotong di tengah, atau format lain).
+    $preview = mb_substr((string) preg_replace('/\s+/', ' ', trim((string) $text)), 0, 300);
+    $lastDiag = sprintf(
+        'HTTP %d, finish=%s, model=%s, jawaban=%d karakter, reasoning=%d karakter',
+        $status,
+        $finish !== '' ? $finish : '-',
+        $modelUsed !== '' ? $modelUsed : $cfg['model'],
+        strlen((string) $text),
+        strlen($reasoningText)
+    );
+    error_log(sprintf(
+        '[ai-generate] percobaan=%d provider=%s model=%s %s preview="%s"',
+        $attemptIdx + 1, $provider, $cfg['model'], $lastDiag, $preview
+    ));
+
+    if (is_array($parsed) && !empty($parsed['isi'])) {
+        $article = $parsed;
+        break;
+    }
+}
+
 if (!is_array($article) || empty($article['isi'])) {
-    jsonResponse(['error' => 'Format jawaban AI tidak valid. Coba lagi.'], 502);
+    jsonResponse([
+        'error' => 'Format jawaban AI tidak valid setelah 2 percobaan (' . $lastDiag . '). '
+            . 'Biasanya jawaban kosong atau JSON terpotong karena token habis untuk reasoning. '
+            . 'Coba lagi, persingkat topik, atau ganti model di /admin/ai.'
+    ], 502);
 }
 
 // ── Kirim hasil ke frontend ─────────────────────────────────
@@ -331,6 +418,10 @@ function extractFieldsByRegex(string $str): ?array {
         $isi = stripcslashes($m[1]);
     } elseif (preg_match('/"(?:isi|content|body)"\s*:\s*"([\s\S]*?)(?:"\s*,\s*"|"\s*\}|$)/s', $str, $m)) {
         $isi = stripcslashes($m[1]);
+    } elseif (preg_match('/"(?:isi|content|body)"\s*:\s*"(.*)$/s', $str, $m)) {
+        // JSON terpotong di tengah isi (token habis): ambil sampai akhir
+        // teks lalu buang sisa tanda kutip/kurung penutup yang tertinggal.
+        $isi = rtrim(stripcslashes($m[1]), "\\\"} \t\n\r");
     }
 
     if (trim($isi) !== '' && trim($isi) !== '...') {
