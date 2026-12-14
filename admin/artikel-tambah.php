@@ -4,6 +4,15 @@ requireAdmin();
 
 $pdo    = getDB();
 $user   = getCurrentUser();
+
+// Provider bawaan editor mengikuti pengaturan di /admin/ai
+$aiDefaultProvider = 'gemini';
+try {
+    require_once ROOT_PATH . '/includes/ai-config.php';
+    $aiDefaultProvider = aiGetSettings($pdo)['default_provider'] ?? 'gemini';
+} catch (Throwable $e) {
+    error_log('AI default provider gagal dibaca: ' . $e->getMessage());
+}
 $errors = [];
 $data   = [];
 
@@ -112,8 +121,8 @@ require_once __DIR__ . '/includes/header.php';
 
 <div class="admin-form-card ai-writer-card">
   <h2 class="admin-form-title">Tulis dengan AI</h2>
-  <p class="ai-note">Hasil AI masuk ke editor sebagai draft. Tetap cek fakta dan edit sebelum dipublikasikan.</p>
-  <div class="form-row"><div class="form-group"><label for="aiProvider">Provider</label><select id="aiProvider" class="form-control"><option value="gemini">Gemini</option><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option><option value="custom">Custom Endpoint</option></select></div><div class="form-group"><label for="aiTopic">Topik</label><input id="aiTopic" class="form-control" placeholder="Topik artikel, misalnya: manfaat murajaah harian"></div><div class="form-group"><label for="aiTone">Gaya</label><select id="aiTone" class="form-control"><option value="informatif dan hangat">Informatif</option><option value="inspiratif dan menyentuh">Inspiratif</option><option value="formal dan edukatif">Formal</option></select></div><div class="form-group"><label>&nbsp;</label><button type="button" id="aiGenerate" class="btn-sm btn-sm-primary">Generate</button></div></div><div id="aiCustomFields" style="display:none;"><div class="form-row"><div class="form-group"><label for="aiCustomUrl">API URL</label><input id="aiCustomUrl" class="form-control" placeholder="API URL (contoh: https://api.groq.com/openai/v1/chat/completions)"></div><div class="form-group"><label for="aiCustomKey">API Key</label><input id="aiCustomKey" class="form-control" placeholder="API Key" type="password"></div><div class="form-group"><label for="aiCustomModel">Model</label><input id="aiCustomModel" class="form-control" placeholder="Model (contoh: llama-3.1-70b-versatile)"></div></div></div><p id="aiStatus" class="ai-status" role="status"></p>
+  <p class="ai-note">Hasil AI masuk ke editor sebagai draft. Tetap cek fakta dan edit sebelum dipublikasikan. Model per provider bisa diatur di <a href="<?= e(BASE_URL . '/admin/ai') ?>">Model AI</a>.</p>
+  <div class="form-row"><div class="form-group"><label for="aiProvider">Provider</label><select id="aiProvider" class="form-control"><?php foreach (['gemini' => 'Gemini', 'deepseek' => 'DeepSeek', 'openai' => 'OpenAI', 'openrouter' => 'OpenRouter', 'custom' => 'Custom Endpoint'] as $pv => $pl): ?><option value="<?= e($pv) ?>"<?= $aiDefaultProvider === $pv ? ' selected' : '' ?>><?= e($pl) ?></option><?php endforeach; ?></select></div><div class="form-group"><label for="aiTopic">Topik</label><input id="aiTopic" class="form-control" placeholder="Topik artikel, misalnya: manfaat murajaah harian"></div><div class="form-group"><label for="aiTone">Gaya</label><select id="aiTone" class="form-control"><option value="informatif dan hangat">Informatif</option><option value="inspiratif dan menyentuh">Inspiratif</option><option value="formal dan edukatif">Formal</option></select></div><div class="form-group"><label>&nbsp;</label><button type="button" id="aiGenerate" class="btn-sm btn-sm-primary">Generate</button></div></div><div id="aiCustomFields" style="display:none;"><div class="form-row"><div class="form-group"><label for="aiCustomUrl">API URL</label><input id="aiCustomUrl" class="form-control" placeholder="API URL (contoh: https://api.groq.com/openai/v1/chat/completions)"></div><div class="form-group"><label for="aiCustomKey">API Key</label><input id="aiCustomKey" class="form-control" placeholder="API Key" type="password"></div><div class="form-group"><label for="aiCustomModel">Model</label><input id="aiCustomModel" class="form-control" placeholder="Model (contoh: llama-3.1-70b-versatile)"></div></div></div><p id="aiStatus" class="ai-status" role="status"></p>
 </div>
 
 <?php if (!empty($errors)): ?>

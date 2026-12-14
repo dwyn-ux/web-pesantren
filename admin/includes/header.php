@@ -80,6 +80,7 @@
             ]],
             ['label' => 'Konten Website', 'icon' => $adminIcon('layers'), 'items' => [
                 'admin/artikel'     => ['icon' => $adminIcon('edit'),   'label' => 'Artikel'],
+                'admin/ai'          => ['icon' => $adminIcon('sliders'), 'label' => 'Model AI'],
                 'admin/foto'        => ['icon' => $adminIcon('image'),  'label' => 'Galeri Foto'],
                 'admin/dokumentasi' => ['icon' => $adminIcon('folder'), 'label' => 'Dokumentasi'],
                 'admin/testimoni'   => ['icon' => $adminIcon('quote'),  'label' => 'Testimoni'],

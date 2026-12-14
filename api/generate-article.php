@@ -9,6 +9,7 @@ require_once ROOT_PATH . '/config/session.php';
 require_once ROOT_PATH . '/config/database.php';
 require_once ROOT_PATH . '/includes/functions.php';
 require_once ROOT_PATH . '/includes/auth.php';
+require_once ROOT_PATH . '/includes/ai-config.php';
 
 // ── Autentikasi & validasi request ──────────────────────────
 requireAdmin();
@@ -62,30 +63,44 @@ if ($provider === 'custom') {
 }
 
 // ── Konfigurasi per provider ────────────────────────────────
-$openrouterModel = $_ENV['OPENROUTER_MODEL'] ?? 'particle-ai/particle-1:free';
-if ($openrouterModel === 'minimax/minimax-m3:free' || $openrouterModel === '') {
-    $openrouterModel = 'particle-ai/particle-1:free';
+// Nama model: nilai dari admin (/admin/ai) > .env > bawaan.
+// API key tetap hanya dari .env. Bila database tidak terhubung,
+// generator tetap jalan dengan nilai .env/bawaan.
+$aiSettings = null;
+try {
+    $aiSettings = aiGetSettings(getDB());
+} catch (Throwable $e) {
+    error_log('AI config dari database gagal: ' . $e->getMessage());
 }
+
+$aiModel = static function (string $code) use ($aiSettings): string {
+    if ($aiSettings !== null && !empty($aiSettings['models'][$code])) {
+        return (string) $aiSettings['models'][$code];
+    }
+    $meta = aiProviders()[$code];
+    $env = trim((string) ($_ENV[$meta['model_env']] ?? ''));
+    return $env !== '' ? $env : $meta['model_bawaan'];
+};
 
 $configs = [
     'openai'     => [
         'key'   => $_ENV['OPENAI_API_KEY'] ?? '',
-        'model' => $_ENV['OPENAI_MODEL'] ?? 'gpt-4.1-mini',
+        'model' => $aiModel('openai'),
         'url'   => 'https://api.openai.com/v1/chat/completions',
     ],
     'deepseek'   => [
         'key'   => $_ENV['DEEPSEEK_API_KEY'] ?? '',
-        'model' => $_ENV['DEEPSEEK_MODEL'] ?? 'deepseek-chat',
+        'model' => $aiModel('deepseek'),
         'url'   => 'https://api.deepseek.com/chat/completions',
     ],
     'openrouter' => [
         'key'   => $_ENV['OPENROUTER_API_KEY'] ?? '',
-        'model' => $openrouterModel,
+        'model' => $aiModel('openrouter'),
         'url'   => 'https://openrouter.ai/api/v1/chat/completions',
     ],
     'gemini'     => [
         'key'   => $_ENV['GEMINI_API_KEY'] ?? '',
-        'model' => $_ENV['GEMINI_MODEL'] ?? 'gemini-2.5-flash',
+        'model' => $aiModel('gemini'),
         'url'   => 'https://generativelanguage.googleapis.com/v1beta/models/',
     ],
     'custom'     => [
@@ -139,13 +154,11 @@ if ($provider === 'gemini') {
         $headers[] = 'HTTP-Referer: ' . BASE_URL;
         $headers[] = 'X-Title: ' . APP_NAME;
         $primaryModel = $cfg['model'];
-        $fallbackList = array_values(array_unique(array_filter([
-            $primaryModel,
-            'particle-ai/particle-1:free',
-            'nvidia/nemotron-3.5-lightning:free',
-            'google/gemma-4-31b-it:free',
-            'google/gemma-4-26b-a4b-it:free',
-        ])));
+        $configuredFallback = $aiSettings['fallback'] ?? aiDefaultFallbacks();
+        $fallbackList = array_values(array_unique(array_filter(array_merge(
+            [$primaryModel],
+            array_map(static fn ($m) => aiSanitizeModel((string) $m), $configuredFallback)
+        ))));
         $payload['models'] = $fallbackList;
         unset($payload['model']);
     }

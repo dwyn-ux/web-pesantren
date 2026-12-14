@@ -455,6 +455,32 @@ body.admin-body {
 .article-editor .editor-surface a{color:#28634f!important;-webkit-text-fill-color:#28634f!important}
 @media(max-width:800px){.article-editor .editor-toolbar{position:relative;top:auto;padding:7px}.article-editor .editor-toolbar button{padding:0 7px}}
 
+/* ── MODEL AI ADMIN ─────────────────────────────────────────────
+   Alasan (R-31): tabel satu baris per provider agar model, status
+   key, dan sumber nilai terbaca dalam satu pandang. Laporan tes
+   memakai tabel yang sama persis supaya hasil tiap provider bisa
+   dibandingkan tanpa membaca paragraf. */
+.ai-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.ai-table-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; margin: 0 -4px 8px; }
+.ai-model-table { min-width: 760px; }
+.ai-laporan-table { min-width: 880px; }
+.ai-provider-cell { white-space: nowrap; }
+.ai-test-btn { min-height: 38px; white-space: nowrap; }
+.ai-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.ai-laporan-pesan { min-width: 220px; overflow-wrap: anywhere; }
+.ai-laporan-summary { font-size: 14px; color: var(--text-mid); margin-bottom: 14px; }
+.ai-opts-row { max-width: 420px; }
+.ai-fallback { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.ai-form-actions { flex-wrap: wrap; }
+.ai-form-actions .btn-sm { min-height: 42px; padding-inline: 18px; }
+.ai-admin-card .form-control:focus-visible, .ai-admin-card .btn-sm:focus-visible {
+    outline: 2px solid var(--green-mid); outline-offset: 2px;
+}
+@media (max-width: 640px) {
+    .ai-form-actions .btn-sm { flex: 1 1 100%; }
+    .ai-opts-row { max-width: none; }
+}
+
 /* ── KOMPONEN: muted, filter tab, filter form, detail grid ───── */
 .muted { color: #8a9390; font-size: 13px; line-height: 1.6; }
 
