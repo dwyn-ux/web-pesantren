@@ -1,6 +1,6 @@
 <?php
 /**
- * Export data PSB ke Excel (.xls) atau PDF landscape (multi-halaman).
+ * Export data PSB ke Excel (.xlsx multi-sheet) atau PDF landscape (multi-halaman).
  * Dipanggil oleh admin/psb.php setelah auth & $where/$params terbentuk.
  */
 if (!defined('ROOT_PATH') || !isset($pdo, $where, $params, $exportFmt)) {
@@ -35,32 +35,16 @@ if (!empty($filterJk))      $filterInfo[] = 'Jenis Kelamin: ' . (($filterJk === 
 $filterText = $filterInfo ? implode(' | ', $filterInfo) : 'Semua Pendaftar';
 $dateSlug   = date('Ymd-Hi');
 
-// ── EXPORT EXCEL (.xls HTML table — aman leading zero & semua locale Excel) ──
+// ── EXPORT EXCEL (.xlsx multi-sheet, hanya untuk export) ──────
+// 9 sheet: Semua, per jenjang, per jenis kelamin, dan kombinasi keduanya.
+// Isi tiap sheet adalah pecahan dari $rows (mengikuti filter aktif di halaman).
 if ($exportFmt === 'excel') {
-    $safeCell = static function (mixed $v): string {
-        $s = (string) ($v ?? '');
-        if ($s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
-            $s = "'" . $s;
-        }
-        return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    };
+    if (!class_exists('ZipArchive')) {
+        error_log('Export Excel PSB gagal: ekstensi ZipArchive tidak tersedia.');
+        http_response_code(500);
+        exit('Export Excel tidak tersedia di server ini (ZipArchive tidak aktif).');
+    }
 
-    while (ob_get_level()) ob_end_clean();
-    header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="data-psb-' . $dateSlug . '.xls"');
-    header('Cache-Control: no-store');
-
-    echo "\xEF\xBB\xBF";
-    echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">';
-    echo '<head><meta charset="UTF-8"><style>';
-    echo 'table{border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:11pt;}';
-    echo 'th,td{border:1px solid #cbd5e1;padding:6px 8px;vertical-align:top;}';
-    echo 'th{background:#0d7a4a;color:#ffffff;font-weight:bold;text-align:left;}';
-    echo '.txt{mso-number-format:"\\@";}';
-    echo '</style></head><body>';
-    echo '<h3>REKAP DATA PENDAFTAR PSB — ' . $safeCell(APP_NAME) . '</h3>';
-    echo '<p>Filter: ' . $safeCell($filterText) . ' &middot; Total: ' . count($rows) . ' pendaftar &middot; Dicetak: ' . date('d/m/Y H:i') . ' WIB</p>';
-    echo '<table><thead><tr>';
     $headers = [
         'No', 'Nomor Pendaftaran', 'Nomor Induk (NIPD)', 'Nama Lengkap', 'Tempat Lahir',
         'Tanggal Lahir', 'Jenis Kelamin', 'Jenjang', 'Jalur', 'Gelombang',
@@ -68,46 +52,187 @@ if ($exportFmt === 'excel') {
         'Pekerjaan Orang Tua', 'Alamat', 'Asal Sekolah', 'Tahun Lulus',
         'Kemampuan Al-Qur\'an', 'Jumlah Hafalan', 'Status', 'Tanggal Daftar',
     ];
-    foreach ($headers as $h) echo '<th>' . $safeCell($h) . '</th>';
-    echo '</tr></thead><tbody>';
 
-    foreach ($rows as $i => $r) {
+    // Nama sheet => kriteria pecahan (null = tanpa kriteria tsb)
+    $sheetDefs = [
+        'Semua'           => [null, null],
+        'SMP'             => ['smp', null],
+        'SMA'             => ['sma', null],
+        'Laki-laki'       => [null, 'L'],
+        'Perempuan'       => [null, 'P'],
+        'SMP Laki-laki'   => ['smp', 'L'],
+        'SMP Perempuan'   => ['smp', 'P'],
+        'SMA Laki-laki'   => ['sma', 'L'],
+        'SMA Perempuan'   => ['sma', 'P'],
+    ];
+
+    $rowCells = static function (array $r, int $i) use ($labelJenjangExp, $labelJalurExp, $labelQuranExp): array {
         $jk  = ($r['jenis_kelamin'] ?? '') === 'P' ? 'Perempuan' : 'Laki-laki';
         $tglLahir = !empty($r['tanggal_lahir']) ? date('d/m/Y', strtotime($r['tanggal_lahir'])) : '-';
         $tglDaftar = !empty($r['created_at']) ? date('d/m/Y H:i', strtotime($r['created_at'])) : '-';
         $jalurTxt = $labelJalurExp[$r['jalur'] ?? 'reguler'] ?? ($r['jalur'] ?? '-');
         if (!empty($r['jalur_detail'])) $jalurTxt .= ' (' . $r['jalur_detail'] . ')';
 
-        echo '<tr>';
-        echo '<td>' . ($i + 1) . '</td>';
-        echo '<td class="txt">' . $safeCell($r['nomor_daftar']) . '</td>';
-        echo '<td class="txt">' . $safeCell($r['nomor_induk'] ?: '-') . '</td>';
-        echo '<td>' . $safeCell($r['nama_lengkap']) . '</td>';
-        echo '<td>' . $safeCell($r['tempat_lahir']) . '</td>';
-        echo '<td class="txt">' . $safeCell($tglLahir) . '</td>';
-        echo '<td>' . $safeCell($jk) . '</td>';
-        echo '<td>' . $safeCell($labelJenjangExp[$r['jenjang']] ?? $r['jenjang']) . '</td>';
-        echo '<td>' . $safeCell($jalurTxt) . '</td>';
-        echo '<td>' . $safeCell($r['gelombang_label'] ?: '-') . '</td>';
-        echo '<td class="txt">' . $safeCell($r['whatsapp']) . '</td>';
-        echo '<td>' . $safeCell($r['user_email'] ?: '-') . '</td>';
-        echo '<td>' . $safeCell($r['nama_ayah']) . '</td>';
-        echo '<td>' . $safeCell($r['nama_ibu']) . '</td>';
-        echo '<td class="txt">' . $safeCell($r['hp_ortu']) . '</td>';
-        echo '<td>' . $safeCell($r['pekerjaan_ortu'] ?: '-') . '</td>';
-        echo '<td>' . $safeCell($r['alamat']) . '</td>';
-        echo '<td>' . $safeCell($r['asal_sekolah']) . '</td>';
-        echo '<td>' . $safeCell($r['tahun_lulus'] ?: '-') . '</td>';
-        echo '<td>' . $safeCell($labelQuranExp[$r['kemampuan_quran']] ?? $r['kemampuan_quran']) . '</td>';
-        echo '<td>' . $safeCell($r['jumlah_hafalan'] ?: '-') . '</td>';
-        echo '<td>' . $safeCell(statusLabel((string) $r['status'])) . '</td>';
-        echo '<td class="txt">' . $safeCell($tglDaftar) . '</td>';
-        echo '</tr>';
+        return [
+            (string) ($i + 1),
+            (string) ($r['nomor_daftar'] ?? ''),
+            (string) ($r['nomor_induk'] ?: '-'),
+            (string) ($r['nama_lengkap'] ?? ''),
+            (string) ($r['tempat_lahir'] ?? ''),
+            $tglLahir,
+            $jk,
+            (string) ($labelJenjangExp[$r['jenjang']] ?? $r['jenjang'] ?? ''),
+            $jalurTxt,
+            (string) ($r['gelombang_label'] ?: '-'),
+            (string) ($r['whatsapp'] ?? ''),
+            (string) ($r['user_email'] ?: '-'),
+            (string) ($r['nama_ayah'] ?? ''),
+            (string) ($r['nama_ibu'] ?? ''),
+            (string) ($r['hp_ortu'] ?: '-'),
+            (string) ($r['pekerjaan_ortu'] ?: '-'),
+            (string) ($r['alamat'] ?? ''),
+            (string) ($r['asal_sekolah'] ?: '-'),
+            (string) ($r['tahun_lulus'] ?: '-'),
+            (string) ($labelQuranExp[$r['kemampuan_quran']] ?? $r['kemampuan_quran'] ?? ''),
+            (string) ($r['jumlah_hafalan'] ?: '-'),
+            statusLabel((string) ($r['status'] ?? '')),
+            $tglDaftar,
+        ];
+    };
+
+    $xmlText = static function (string $v): string {
+        $v = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $v) ?? $v;
+        if ($v !== '' && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $v = "'" . $v;
+        }
+        return htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+    };
+    $colLetter = static function (int $idx): string {
+        $s = '';
+        $idx++;
+        while ($idx > 0) {
+            $idx--;
+            $s = chr(65 + ($idx % 26)) . $s;
+            $idx = intdiv($idx, 26);
+        }
+        return $s;
+    };
+    $cellXml = static function (int $col, int $row, string $val, int $style = 0) use ($colLetter, $xmlText): string {
+        $ref = $colLetter($col) . $row;
+        $sAttr = $style > 0 ? ' s="' . $style . '"' : '';
+        return '<c r="' . $ref . '" t="inlineStr"' . $sAttr . '><is><t xml:space="preserve">'
+            . $xmlText($val) . '</t></is></c>';
+    };
+
+    $colWidths = [5, 18, 18, 26, 16, 14, 15, 11, 16, 14, 16, 24, 20, 20, 15, 20, 34, 20, 12, 20, 14, 16, 15];
+    $lastCol = $colLetter(count($headers) - 1);
+
+    $sheetXmls = [];
+    foreach ($sheetDefs as $sheetName => [$cJenjang, $cJk]) {
+        $sheetRows = array_values(array_filter($rows, static fn($r) =>
+            ($cJenjang === null || ($r['jenjang'] ?? '') === $cJenjang)
+            && ($cJk === null || ($r['jenis_kelamin'] ?? '') === $cJk)
+        ));
+
+        $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n";
+        $xml .= '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A4" sqref="A4"/></sheetView></sheetViews><cols>';
+        foreach ($colWidths as $ci => $w) {
+            $xml .= '<col min="' . ($ci + 1) . '" max="' . ($ci + 1) . '" width="' . $w . '" customWidth="1"/>';
+        }
+        $xml .= '</cols><sheetData>';
+
+        // Baris 1-2: judul & keterangan, baris 3: header tabel
+        $xml .= '<row r="1">' . $cellXml(0, 1, 'REKAP DATA PENDAFTAR PSB — ' . APP_NAME, 2) . '</row>';
+        $xml .= '<row r="2">' . $cellXml(0, 2, 'Filter: ' . $filterText . ' | Sheet: ' . $sheetName
+            . ' | Total: ' . count($sheetRows) . ' pendaftar | Dicetak: ' . date('d/m/Y H:i') . ' WIB') . '</row>';
+        $xml .= '<row r="3">';
+        foreach ($headers as $ci => $h) {
+            $xml .= $cellXml($ci, 3, $h, 1);
+        }
+        $xml .= '</row>';
+
+        $rowIdx = 4;
+        if (empty($sheetRows)) {
+            $xml .= '<row r="' . $rowIdx . '">' . $cellXml(0, $rowIdx, 'Tidak ada data pendaftaran.') . '</row>';
+        } else {
+            foreach ($sheetRows as $i => $r) {
+                $xml .= '<row r="' . $rowIdx . '">';
+                foreach ($rowCells($r, $i) as $ci => $val) {
+                    $xml .= $cellXml($ci, $rowIdx, $val);
+                }
+                $xml .= '</row>';
+                $rowIdx++;
+            }
+        }
+        $xml .= '</sheetData>'
+            . '<autoFilter ref="A3:' . $lastCol . '3"/>'
+            . '<mergeCells count="2"><mergeCell ref="A1:' . $lastCol . '1"/><mergeCell ref="A2:' . $lastCol . '2"/></mergeCells>'
+            . '</worksheet>';
+        $sheetXmls[] = $xml;
     }
-    if (empty($rows)) {
-        echo '<tr><td colspan="' . count($headers) . '">Tidak ada data pendaftaran.</td></tr>';
+
+    $workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>';
+    $wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+    $ctParts = '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        . '<Default Extension="xml" ContentType="application/xml"/>'
+        . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+    $sid = 0;
+    foreach (array_keys($sheetDefs) as $sheetName) {
+        $sid++;
+        $workbookXml .= '<sheet name="' . htmlspecialchars($sheetName, ENT_QUOTES, 'UTF-8') . '" sheetId="' . $sid . '" r:id="rId' . $sid . '"/>';
+        $wbRels .= '<Relationship Id="rId' . $sid . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' . $sid . '.xml"/>';
+        $ctParts .= '<Override PartName="/xl/worksheets/sheet' . $sid . '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
     }
-    echo '</tbody></table></body></html>';
+    $workbookXml .= '</sheets></workbook>';
+    $wbRels .= '<Relationship Id="rId' . ($sid + 1) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+    $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' . $ctParts . '</Types>';
+    $rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+    $stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+        . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+        . '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0D7A4A"/><bgColor indexed="64"/></patternFill></fill></fills>'
+        . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        . '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        . '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+        . '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+        . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+    $tmpFile = tempnam(sys_get_temp_dir(), 'psb_xlsx_');
+    if ($tmpFile === false) {
+        http_response_code(500);
+        exit('Gagal membuat file export.');
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($tmpFile, ZipArchive::OVERWRITE) !== true) {
+        @unlink($tmpFile);
+        http_response_code(500);
+        exit('Gagal membuat file export.');
+    }
+    $zip->addFromString('[Content_Types].xml', $contentTypes);
+    $zip->addFromString('_rels/.rels', $rootRels);
+    $zip->addFromString('xl/workbook.xml', $workbookXml);
+    $zip->addFromString('xl/_rels/workbook.xml.rels', $wbRels);
+    $zip->addFromString('xl/styles.xml', $stylesXml);
+    foreach ($sheetXmls as $i => $sheetXml) {
+        $zip->addFromString('xl/worksheets/sheet' . ($i + 1) . '.xml', $sheetXml);
+    }
+    $zip->close();
+    $xlsx = (string) file_get_contents($tmpFile);
+    @unlink($tmpFile);
+
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="data-psb-' . $dateSlug . '.xlsx"');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . strlen($xlsx));
+    echo $xlsx;
     exit;
 }
 
