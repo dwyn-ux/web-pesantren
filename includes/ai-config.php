@@ -339,11 +339,31 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
     }
 
     $response = json_decode((string) $raw, true);
+    $reasoningText = '';
     if ($provider === 'gemini') {
         $text = $response['candidates'][0]['content']['parts'][0]['text'] ?? '';
     } else {
         $msg = $response['choices'][0]['message'] ?? [];
-        $text = $msg['content'] ?? ($msg['reasoning'] ?? '');
+        $content = $msg['content'] ?? '';
+        if (is_array($content)) {
+            $parts = [];
+            foreach ($content as $part) {
+                if (is_array($part)) {
+                    $parts[] = (string) ($part['text'] ?? $part['content'] ?? '');
+                }
+            }
+            $content = implode('', $parts);
+        }
+        $text = (string) $content;
+        // Reasoning hanya dicatat sebagai petunjuk diagnosis, bukan jawaban.
+        if (is_string($msg['reasoning'] ?? null)) {
+            $reasoningText = $msg['reasoning'];
+        }
+        foreach (($msg['reasoning_details'] ?? []) as $detail) {
+            if (is_array($detail) && isset($detail['text'])) {
+                $reasoningText .= (string) $detail['text'];
+            }
+        }
         $base['model_terjawab'] = (string) ($response['choices'][0]['model'] ?? $response['model'] ?? '');
     }
     if ($base['model_terjawab'] === '') {
@@ -351,8 +371,12 @@ function aiTestOne(string $provider, string $model, array $fallback = []): array
     }
     $text = trim(preg_replace('/<think>[\s\S]*?<\/think>/i', '', (string) $text) ?? '');
     $base['ok'] = $text !== '';
-    $base['pesan'] = $base['ok']
-        ? 'Terhubung. Jawaban model: "' . mb_substr($text, 0, 120) . '"'
-        : 'Terhubung, tetapi jawaban model kosong. Kemungkinan token habis untuk reasoning sebelum menjawab. Coba tes lagi.';
+    if ($base['ok']) {
+        $base['pesan'] = 'Terhubung. Jawaban model: "' . mb_substr($text, 0, 120) . '"';
+    } elseif ($reasoningText !== '') {
+        $base['pesan'] = 'Terhubung, tetapi jawaban akhir kosong (' . strlen($reasoningText) . ' karakter reasoning terpakai). Token kemungkinan habis untuk berpikir sebelum menjawab. Coba tes lagi.';
+    } else {
+        $base['pesan'] = 'Terhubung, tetapi jawaban model kosong. Kemungkinan token habis untuk reasoning sebelum menjawab. Coba tes lagi.';
+    }
     return $base;
 }

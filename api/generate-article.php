@@ -225,9 +225,9 @@ $aiExtract = static function ($response) use ($provider): array {
                 $reasoningText .= (string) $detail['text'];
             }
         }
-        if ($text === '') {
-            $text = $reasoningText;
-        }
+        // Reasoning adalah proses berpikir internal model, BUKAN jawaban.
+        // Memakainya sebagai isi membuat teks berpikir terbit sebagai
+        // artikel dan percobaan ulang tidak pernah terjadi.
     }
     return [$text, $reasoningText, $finish, $modelUsed];
 };
@@ -245,6 +245,7 @@ if ($provider === 'gemini') {
         . ' Ringkas isi artikel 500 sampai 700 kata agar JSON selesai utuh dalam jatah token.';
     if ($provider === 'openrouter') {
         $retryPayload['reasoning'] = ['effort' => 'low'];
+        $retryPayload['response_format'] = ['type' => 'json_object'];
     }
 }
 
@@ -309,6 +310,38 @@ jsonResponse([
 ]);
 
 /**
+ * Deteksi teks rencana internal model, misalnya "Generating Indonesian
+ * JSON article...", "word counting...", atau "fictional event". Butuh
+ * minimal dua sinyal agar artikel biasa yang sekadar menyebut kata
+ * JSON atau HTML tidak ikut tertolak.
+ */
+function looksLikeAiReasoning(string $text): bool
+{
+    if (str_contains($text, '"judul"') || str_starts_with(ltrim($text), '{')) {
+        return false;
+    }
+    $signals = [
+        '/\bGenerating\b.{0,80}\bJSON\s+article\b/is',
+        '/\bEnforcing\b.{0,80}\bHTML\b/is',
+        '/output format constraints/i',
+        '/line-escaped\s+JSON/i',
+        '/\bword counting\b/i',
+        '/\bfictional event\b/i',
+        '/\bDrafting\s+an?\s+(Indonesian\s+)?article\b/is',
+        '/\bContinuing\s+Indonesian\s+word\s+counting\b/is',
+        '/HTML\s+tag\s+whitelisting/i',
+        '/estimated\s+word\s+count/i',
+    ];
+    $hits = 0;
+    foreach ($signals as $pattern) {
+        if (preg_match($pattern, $text)) {
+            $hits++;
+        }
+    }
+    return $hits >= 2;
+}
+
+/**
  * Ekstrak dan parse artikel yang dihasilkan oleh AI (JSON, Reasoning, Markdown, atau HTML)
  */
 function parseAiArticleJson(string $rawText, string $defaultTopic = ''): ?array {
@@ -322,6 +355,14 @@ function parseAiArticleJson(string $rawText, string $defaultTopic = ''): ?array 
     $cleanText = trim($cleanText !== null ? $cleanText : $text);
     if ($cleanText === '') {
         $cleanText = $text;
+    }
+
+    // 1b. Tolak teks yang isinya rencana internal model (bukan artikel).
+    // Gejalanya: model membicarakan format JSON, batas kata, dan daftar
+    // HTML, bukan membicarakan topik artikel. Teks seperti ini muncul
+    // saat jawaban akhir kosong dan proses berpikir berhenti di tengah.
+    if (looksLikeAiReasoning($cleanText)) {
+        return null;
     }
 
     // 2. Cari semua blok kode markdown ```json ... ``` (coba dari blok paling akhir backwards)
