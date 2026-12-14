@@ -335,6 +335,15 @@ body.admin-body {
 .filter-toolbar select:focus { border-color: var(--green-mid); }
 .filter-toolbar input { width: 220px; }
 
+/* ── FOLLOW UP WA (dropdown di kanan nama pendaftar) ─────────── */
+.fu-select {
+    padding: 4px 6px; border: 1.5px solid var(--cream-dark); border-radius: 4px;
+    font-family: 'Plus Jakarta Sans', sans-serif; font-size: 12px; font-weight: 600;
+    background: white; color: var(--text-mid); outline: none; cursor: pointer;
+    max-width: 150px; flex-shrink: 0; transition: border-color 0.2s;
+}
+.fu-select:focus { border-color: var(--green-mid); }
+
 /* ── RESPONSIVE ───────────────────────────────────────────────── */
 @media (max-width: 1024px) {
     .stat-grid { grid-template-columns: repeat(2, 1fr); }

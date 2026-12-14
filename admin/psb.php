@@ -126,6 +126,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 );
             }
         }
+    } elseif ($_POST['action'] === 'wa_log') {
+        // Jejak klik follow-up WA (fetch dari dropdown Follow Up, tanpa reload halaman)
+        $idWa = sanitizeInt($_POST['id'] ?? 0);
+        if ($idWa > 0) {
+            try {
+                $pdo->prepare(
+                    "INSERT INTO notif_log (pendaftaran_id, kanal, nomor, isi, status, oleh)
+                     VALUES (?, 'wa', ?, ?, 'klik-kirim', ?)"
+                )->execute([
+                    $idWa,
+                    preg_replace('/\D/', '', sanitizeString($_POST['nomor'] ?? '')),
+                    sanitizeString($_POST['isi'] ?? ''),
+                    $_SESSION['user_id'] ?? null,
+                ]);
+            } catch (PDOException $e) {
+                error_log('WA log gagal: ' . $e->getMessage());
+            }
+        }
+        http_response_code(204);
+        exit;
     }
     redirect('/admin/psb');
 }
@@ -277,13 +297,27 @@ require_once __DIR__ . '/includes/header.php';
             <tr><td colspan="9" class="table-empty">Tidak ada data pendaftaran.</td></tr>
             <?php else: ?>
             <?php foreach ($pendaftaran as $p): ?>
+            <?php $fuOptions = waFollowupOptions($pdo, $p); ?>
             <tr>
                 <td><strong><?= e($p['nomor_daftar']) ?></strong></td>
                 <td>
-                    <strong><?= e($p['nama_lengkap']) ?></strong><br>
-                    <span class="muted">
-                        <?= e($p['tempat_lahir']) ?>, <?= $p['tanggal_lahir'] ? e(formatTanggal($p['tanggal_lahir'])) : '-' ?>
-                    </span>
+                    <div style="display:flex;align-items:flex-start;gap:8px;">
+                        <div>
+                            <strong><?= e($p['nama_lengkap']) ?></strong><br>
+                            <span class="muted">
+                                <?= e($p['tempat_lahir']) ?>, <?= $p['tanggal_lahir'] ? e(formatTanggal($p['tanggal_lahir'])) : '-' ?>
+                            </span>
+                        </div>
+                        <select class="fu-select" aria-label="Follow up WA <?= e($p['nama_lengkap']) ?>"
+                                data-id="<?= (int) $p['id'] ?>"
+                                data-nomor="<?= e($p['whatsapp'] ?: ($p['hp_ortu'] ?? '')) ?>"
+                                onchange="followUpWa(this)">
+                            <option value="">Follow Up ▾</option>
+                            <?php foreach ($fuOptions as $fu): ?>
+                            <option value="<?= e($fu['url']) ?>" data-pesan="<?= e($fu['pesan']) ?>"><?= e($fu['label']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </td>
                 <td><?= e($labelJenjang[$p['jenjang']] ?? $p['jenjang']) ?></td>
                 <td><?= e($labelJk[$p['jenis_kelamin']] ?? $p['jenis_kelamin']) ?></td>
@@ -552,6 +586,22 @@ function closePsbModal() {
 function openPsbDetail(id) {
     var row = document.getElementById('detail-' + id);
     if (row) { row.hidden = !row.hidden; }
+}
+function followUpWa(sel) {
+    var url = sel.value;
+    if (!url) return;
+    var opt = sel.options[sel.selectedIndex];
+    window.open(url, '_blank', 'noopener');
+    try {
+        var fd = new FormData();
+        fd.append('csrf_token', '<?= generateCsrfToken() ?>');
+        fd.append('action', 'wa_log');
+        fd.append('id', sel.dataset.id || '');
+        fd.append('nomor', sel.dataset.nomor || '');
+        fd.append('isi', (opt && opt.dataset.pesan) || '');
+        fetch('<?= e(BASE_URL . '/admin/psb') ?>', { method: 'POST', body: fd, credentials: 'same-origin' });
+    } catch (err) { /* log bersifat best-effort */ }
+    sel.value = '';
 }
 document.getElementById('psbModal').addEventListener('click', function(e) {
     if (e.target === this) closePsbModal();

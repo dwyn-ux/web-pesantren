@@ -2030,6 +2030,104 @@ function labelWaFollowup(string $status): string {
     };
 }
 
+/** Label berkas wajib + berkas jalur yang belum diupload pendaftar. */
+function waBerkasKurang(PDO $pdo, array $p): array {
+    $q = $pdo->prepare('SELECT jenis FROM berkas_santri WHERE pendaftaran_id = ?');
+    $q->execute([(int) ($p['id'] ?? 0)]);
+    $ada = array_column($q->fetchAll(), 'jenis');
+    $wajib = array_values(array_unique(array_merge(
+        berkasWajib(),
+        jalurBerkasUntuk((string) ($p['jalur'] ?? 'reguler'))
+    )));
+    $kurang = [];
+    foreach ($wajib as $jenis) {
+        if (!in_array($jenis, $ada, true)) $kurang[] = berkasLabel($jenis);
+    }
+    return $kurang;
+}
+
+/** Template WA follow-up kelengkapan berkas (list berkas yang kurang). */
+function templateWaBerkas(array $p, array $berkasKurang): string {
+    $wali = ($p['nama_ayah'] ?? '') ?: (($p['nama_ibu'] ?? '') ?: 'Bapak/Ibu');
+    $salam = "Assalamu'alaikum {$wali}, terkait pendaftaran ananda "
+        . ($p['nama_lengkap'] ?? '') . ' (' . ($p['nomor_daftar'] ?? '') . ')';
+    if (empty($berkasKurang)) {
+        return $salam . ', berkas pendaftaran ananda sudah lengkap. Terima kasih. '
+            . 'Pantau info selanjutnya di portal: ' . BASE_URL . '/login-santri';
+    }
+    $list = implode("\n", array_map(static fn($b) => '- ' . $b, $berkasKurang));
+    return $salam . ", mohon lengkapi berkas berikut:\n" . $list
+        . "\nSilakan upload melalui portal: " . BASE_URL . '/login-santri'
+        . '. Terima kasih.';
+}
+
+/** Template WA follow-up pembayaran (list tunggakan + totalnya). */
+function templateWaPembayaran(PDO $pdo, array $p): string {
+    $wali = ($p['nama_ayah'] ?? '') ?: (($p['nama_ibu'] ?? '') ?: 'Bapak/Ibu');
+    $salam = "Assalamu'alaikum {$wali}, terkait pembayaran pendaftaran ananda "
+        . ($p['nama_lengkap'] ?? '') . ' (' . ($p['nomor_daftar'] ?? '') . ')';
+    $portal = BASE_URL . '/login-santri';
+
+    $q = $pdo->prepare("SELECT jenis, nama, nominal, status FROM pembiayaan
+                        WHERE pendaftaran_id = ? AND gratis = 0 AND nominal > 0
+                          AND status IN ('belum', 'menunggu', 'ditolak')
+                        ORDER BY urutan, id");
+    $q->execute([(int) ($p['id'] ?? 0)]);
+    $tunggakan = $q->fetchAll();
+
+    if (empty($tunggakan)) {
+        $cek = $pdo->prepare('SELECT COUNT(*) FROM pembiayaan WHERE pendaftaran_id = ?');
+        $cek->execute([(int) ($p['id'] ?? 0)]);
+        if ((int) $cek->fetchColumn() > 0) {
+            return $salam . ', pembayaran ananda sudah lunas / tidak ada tunggakan. Terima kasih. '
+                . 'Detail tagihan dapat dilihat di portal: ' . $portal;
+        }
+        return $salam . ', tagihan pendaftaran ananda belum diterbitkan oleh panitia dan akan diinfo melalui WA ini. '
+            . 'Pantau portal: ' . $portal;
+    }
+
+    $total = 0.0;
+    $lines = [];
+    foreach ($tunggakan as $t) {
+        $total += (float) $t['nominal'];
+        $label = pembiayaanLabel((string) $t['jenis']) . (!empty($t['nama']) ? ' ' . $t['nama'] : '');
+        $lines[] = '- ' . $label . ': ' . formatRupiah((float) $t['nominal'])
+            . ' (' . pembiayaanStatusLabel((string) ($t['status'] ?? '')) . ')';
+    }
+    return $salam . ", berikut tunggakan pembayaran:\n" . implode("\n", $lines)
+        . "\nTotal: " . formatRupiah($total)
+        . ". Silakan lakukan pembayaran dan upload bukti melalui portal: " . $portal
+        . '. Terima kasih.';
+}
+
+/** Template WA pesan umum (sapaan + info status & portal). */
+function templateWaUmum(array $p): string {
+    $wali = ($p['nama_ayah'] ?? '') ?: (($p['nama_ibu'] ?? '') ?: 'Bapak/Ibu');
+    return "Assalamu'alaikum {$wali}, kami dari panitia PSB Pondok Pesantren Ash-Shiddiq "
+        . 'menghubungi terkait pendaftaran ananda ' . ($p['nama_lengkap'] ?? '')
+        . ' (' . ($p['nomor_daftar'] ?? '') . ') jenjang ' . jenjangLabel($p['jenjang'] ?? '')
+        . ' dengan status: ' . statusLabel((string) ($p['status'] ?? ''))
+        . '. Info lengkap dapat dilihat di portal: ' . BASE_URL . '/login-santri'
+        . '. Silakan balas pesan ini apabila ada pertanyaan. Terima kasih.';
+}
+
+/** Pilihan follow-up WA per topik untuk satu pendaftar (label + pesan + link wa.me). */
+function waFollowupOptions(PDO $pdo, array $p): array {
+    $nomor = (string) (($p['whatsapp'] ?? '') ?: ($p['hp_ortu'] ?? ''));
+    $kurang = waBerkasKurang($pdo, $p);
+    $templates = [
+        'Kelengkapan Berkas'      => templateWaBerkas($p, $kurang),
+        'Pembayaran'              => templateWaPembayaran($pdo, $p),
+        'Info Status Pendaftaran' => templateWaFollowup($pdo, $p, $kurang),
+        'Pesan Umum'              => templateWaUmum($p),
+    ];
+    $out = [];
+    foreach ($templates as $label => $pesan) {
+        $out[] = ['label' => $label, 'pesan' => $pesan, 'url' => linkWa($nomor, $pesan)];
+    }
+    return $out;
+}
+
 function telegramChatIds(?PDO $pdo = null): array {
     $raw = '';
     try {
