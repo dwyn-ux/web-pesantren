@@ -1594,6 +1594,200 @@ function autoDetectGelombang(PDO $pdo): ?array {
     return $row ?: null;
 }
 
+/**
+ * Normalisasi nomor HP/WA ke format lokal digit saja: "+62 813-..." → "0813...".
+ */
+function normalisasiNomorHp(string $nomor): string {
+    $digits = preg_replace('/\D+/', '', $nomor) ?? '';
+    if (str_starts_with($digits, '62') && strlen($digits) >= 11) {
+        $digits = '0' . substr($digits, 2);
+    }
+    return $digits;
+}
+
+/**
+ * Urai nilai "Tempat, Tanggal Lahir" dari format WA, mis. "GK/ 19 Agustus 2014".
+ *
+ * @return array{tempat: string, tanggal: string} tanggal format Y-m-d ('' jika tak terurai)
+ */
+function uraiTempatTanggalLahir(string $nilai): array {
+    $bulan = [
+        'januari' => 1, 'jan' => 1, 'februari' => 2, 'feb' => 2,
+        'maret' => 3, 'mar' => 3, 'april' => 4, 'apr' => 4,
+        'mei' => 5, 'juni' => 6, 'jun' => 6, 'juli' => 7, 'jul' => 7,
+        'agustus' => 8, 'agu' => 8, 'ags' => 8, 'september' => 9, 'sep' => 9,
+        'oktober' => 10, 'okt' => 10, 'november' => 11, 'nov' => 11,
+        'desember' => 12, 'des' => 12,
+    ];
+    $nilai = trim($nilai);
+    $tempat = $nilai;
+    $tanggal = '';
+
+    $simpanHasil = static function (?array $m, callable $buatTanggal) use (&$tempat, &$tanggal, $nilai): void {
+        if ($m === null) return;
+        $tgl = $buatTanggal($m);
+        if ($tgl === '') return;
+        $tanggal = $tgl;
+        $sisa = trim(str_replace($m[0], ' ', $nilai));
+        $tempat = trim(preg_replace('/[\s,\/\-]+$/', '', trim(preg_replace('/^[\s,\/\-]+/', '', $sisa))));
+    };
+
+    if (preg_match('/(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})/', $nilai, $m)
+        && isset($bulan[strtolower($m[2])])) {
+        $simpanHasil($m, static fn($m2) => checkdate($bulan[strtolower($m2[2])], (int) $m2[1], (int) $m2[3])
+            ? sprintf('%04d-%02d-%02d', (int) $m2[3], $bulan[strtolower($m2[2])], (int) $m2[1]) : '');
+    } elseif (preg_match('/(\d{4})-(\d{1,2})-(\d{1,2})/', $nilai, $m)) {
+        $simpanHasil($m, static fn($m2) => checkdate((int) $m2[2], (int) $m2[3], (int) $m2[1])
+            ? sprintf('%04d-%02d-%02d', (int) $m2[1], (int) $m2[2], (int) $m2[3]) : '');
+    } elseif (preg_match('#(\d{1,2})[-/](\d{1,2})[-/](\d{4})#', $nilai, $m)) {
+        // Format Indonesia: hari/bulan/tahun
+        $simpanHasil($m, static fn($m2) => checkdate((int) $m2[2], (int) $m2[1], (int) $m2[3])
+            ? sprintf('%04d-%02d-%02d', (int) $m2[3], (int) $m2[2], (int) $m2[1]) : '');
+    }
+
+    return ['tempat' => $tempat, 'tanggal' => $tanggal];
+}
+
+/**
+ * Parse teks formulir pendaftaran dari WhatsApp menjadi data terstruktur.
+ *
+ * Contoh format yang didukung (markdown bold WA boleh ada/tidak):
+ *   *Formulir Pendaftaran :*
+ *   Nama Anak : Khansa Athifah Mazaya
+ *   Tempat, Tanggal Lahir: GK/ 19 Agustus 2014
+ *   Asal Sekolah: Al Mukmin Islamic Center Bin Baz 3 Ponjong
+ *   Nama Ayah: Eko Roniyanto
+ *   Nama Ibu: Desti Sri Utami
+ *   Alamat: Sambirejo, Sidorejo, Ponjong
+ *   No HP: 0813 2835 3782
+ *
+ * Field yang tidak ada di WA (jenis kelamin, jenjang, gelombang,
+ * kemampuan Qur'an, email/password portal) sengaja dikosongkan —
+ * admin melengkapinya di form pratinjau sebelum menyimpan.
+ *
+ * @return array<string, string> kunci = kolom pendaftaran, nilai string ('' jika tak ada)
+ */
+function parsePendaftaranWa(string $teks): array {
+    $data = [
+        'nama_lengkap'    => '',
+        'tempat_lahir'    => '',
+        'tanggal_lahir'   => '',
+        'jenis_kelamin'   => '',
+        'jenjang'         => '',
+        'whatsapp'        => '',
+        'hp_ortu'         => '',
+        'email'           => '',
+        'nama_ayah'       => '',
+        'nama_ibu'        => '',
+        'pekerjaan_ortu'  => '',
+        'alamat'          => '',
+        'asal_sekolah'    => '',
+        'kemampuan_quran' => '',
+    ];
+
+    // Alias label ternormalisasi → field. Label dinormalisasi dengan
+    // menghilangkan spasi/math-mode WA (* _ ~), tanda baca, dan huruf kecil.
+    $alias = [
+        'nama anak' => 'nama_lengkap', 'nama lengkap' => 'nama_lengkap',
+        'nama calon santri' => 'nama_lengkap', 'nama calon' => 'nama_lengkap',
+        'nama santri' => 'nama_lengkap', 'nama' => 'nama_lengkap',
+        'tempat tanggal lahir' => '__ttl', 'tempat tgl lahir' => '__ttl',
+        'tempat dan tanggal lahir' => '__ttl', 'tempat lahir' => '__ttl',
+        'tanggal lahir' => '__ttl', 'ttl' => '__ttl',
+        'asal sekolah' => 'asal_sekolah', 'sekolah asal' => 'asal_sekolah',
+        'nama sekolah' => 'asal_sekolah', 'sekolah' => 'asal_sekolah',
+        'nama ayah' => 'nama_ayah', 'ayah' => 'nama_ayah',
+        'nama bapak' => 'nama_ayah', 'bapak' => 'nama_ayah',
+        'nama ibu' => 'nama_ibu', 'ibu' => 'nama_ibu',
+        'nama bunda' => 'nama_ibu', 'bunda' => 'nama_ibu', 'nama mama' => 'nama_ibu',
+        'alamat' => 'alamat', 'alamat lengkap' => 'alamat',
+        'alamat rumah' => 'alamat', 'tempat tinggal' => 'alamat',
+        'no hp' => '__hp', 'nohp' => '__hp', 'nomor hp' => '__hp',
+        'nomor handphone' => '__hp', 'hp' => '__hp',
+        'no wa' => '__hp', 'no whatsapp' => '__hp', 'nomor whatsapp' => '__hp',
+        'nomor wa' => '__hp', 'whatsapp' => '__hp', 'wa' => '__hp',
+        'no telp' => '__hp', 'no telepon' => '__hp', 'nomor telepon' => '__hp',
+        'telepon' => '__hp', 'hp ortu' => '__hp', 'no hp ortu' => '__hp',
+        'whatsapp ortu' => '__hp', 'telp' => '__hp',
+        'jenis kelamin' => '__jk', 'jk' => '__jk', 'kelamin' => '__jk', 'gender' => '__jk',
+        'jenjang' => '__jenjang', 'jenjang yang dituju' => '__jenjang',
+        'pilihan jenjang' => '__jenjang', 'unit' => '__jenjang', 'unit pendidikan' => '__jenjang',
+        'email' => 'email', 'alamat email' => 'email', 'email ortu' => 'email',
+        'pekerjaan ortu' => 'pekerjaan_ortu', 'pekerjaan orang tua' => 'pekerjaan_ortu',
+        'pekerjaan ayah' => 'pekerjaan_ortu', 'pekerjaan ibu' => 'pekerjaan_ortu',
+        'pekerjaan' => 'pekerjaan_ortu',
+        'kemampuan quran' => '__quran', 'kemampuan membaca al quran' => '__quran',
+        'kemampuan membaca alquran' => '__quran', 'kemampuan mengaji' => '__quran',
+        'kemampuan' => '__quran',
+    ];
+
+    $normalLabel = static function (string $label): string {
+        $label = strtolower(trim($label));
+        $label = str_replace(['*', '_', '~', '#', '"', "'"], '', $label);
+        $label = preg_replace('/[^a-z0-9]+/', ' ', $label) ?? '';
+        return trim(preg_replace('/\s+/', ' ', $label) ?? '');
+    };
+
+    $bersihNilai = static function (string $nilai): string {
+        $nilai = trim($nilai);
+        $nilai = trim($nilai, "*_~ \t");
+        return trim(preg_replace('/\s+/', ' ', $nilai) ?? '');
+    };
+
+    $terapkan = static function (string $field, string $nilai) use (&$data): void {
+        if ($field === '__ttl') {
+            $urai = uraiTempatTanggalLahir($nilai);
+            if ($urai['tempat'] !== '') $data['tempat_lahir'] = $urai['tempat'];
+            if ($urai['tanggal'] !== '') $data['tanggal_lahir'] = $urai['tanggal'];
+        } elseif ($field === '__hp') {
+            $hp = normalisasiNomorHp($nilai);
+            $data['whatsapp'] = $hp;
+            $data['hp_ortu'] = $hp;
+        } elseif ($field === '__jk') {
+            $v = strtolower($nilai);
+            if (str_contains($v, 'perempuan') || str_contains($v, 'wanita') || $v === 'p') $data['jenis_kelamin'] = 'P';
+            elseif (str_contains($v, 'laki') || str_contains($v, 'pria') || $v === 'l') $data['jenis_kelamin'] = 'L';
+        } elseif ($field === '__jenjang') {
+            $v = strtolower($nilai);
+            if (str_contains($v, 'sma') || str_contains($v, 'madrasah aliyah') || preg_match('/\bma\b/', $v)) $data['jenjang'] = 'sma';
+            elseif (str_contains($v, 'smp') || str_contains($v, 'mts') || str_contains($v, 'tsanawiyah')) $data['jenjang'] = 'smp';
+        } elseif ($field === '__quran') {
+            $v = strtolower($nilai);
+            if (str_contains($v, 'hafal lebih')) $data['kemampuan_quran'] = 'hafal-lebih';
+            elseif (str_contains($v, 'juz 30') || str_contains($v, 'juz amma')) $data['kemampuan_quran'] = 'hafal-juz-30';
+            elseif (str_contains($v, 'tartil')) $data['kemampuan_quran'] = 'tartil';
+            elseif (str_contains($v, 'bisa membaca') || str_contains($v, 'bisa baca')) $data['kemampuan_quran'] = 'bisa-membaca';
+            elseif (str_contains($v, 'belum')) $data['kemampuan_quran'] = 'belum-bisa';
+        } else {
+            $data[$field] = $nilai;
+        }
+    };
+
+    $fieldTerakhir = null;
+    foreach (preg_split("/\r\n|\n|\r/", $teks) ?: [] as $baris) {
+        // Buang quote WA (>), bullet, dan penomoran ("1. Nama Anak : ...")
+        $baris = preg_replace('/^\s*>\s?/', '', $baris) ?? $baris;
+        $baris = preg_replace('/^\s*(?:[-•*]\s+)?(?:\d{1,2}[.)]\s+)?/', '', $baris) ?? $baris;
+        if (trim($baris) === '') continue;
+
+        $posTitikDua = strpos($baris, ':');
+        $labelNorm = $posTitikDua === false ? '' : $normalLabel(substr($baris, 0, $posTitikDua));
+        $field = $alias[$labelNorm] ?? null;
+
+        if ($field !== null && $posTitikDua !== false) {
+            $nilai = $bersihNilai(substr($baris, $posTitikDua + 1));
+            if ($nilai !== '') $terapkan($field, $nilai);
+            $fieldTerakhir = $field;
+        } elseif ($fieldTerakhir !== null && !str_starts_with($fieldTerakhir, '__')) {
+            // Baris lanjutan tanpa label (mis. alamat terpotong) — tempel ke field terakhir
+            $data[$fieldTerakhir] = trim($data[$fieldTerakhir] . ' ' . $bersihNilai($baris));
+        }
+        // Baris lain (judul "*Formulir Pendaftaran :*", sapaan, dsb.) diabaikan
+    }
+
+    return $data;
+}
+
 /** Ambil semua gelombang (untuk pilihan admin). */
 function getAllGelombang(PDO $pdo, bool $onlyActive = true): array {
     $sql = "SELECT * FROM pendaftaran_gelombang";

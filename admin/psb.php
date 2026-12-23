@@ -245,6 +245,7 @@ require_once __DIR__ . '/includes/header.php';
             <span class="psb-count"><?= $total ?> data</span>
         </div>
         <div class="psb-export">
+            <a href="<?= e(BASE_URL . '/admin/input-santri-baru') ?>" class="btn-sm btn-sm-primary">+ Input dari WA</a>
             <a href="<?= e(BASE_URL . '/admin/psb?export=excel' . $expQ) ?>" class="btn-sm btn-sm-secondary">Export Excel</a>
             <a href="<?= e(BASE_URL . '/admin/psb?export=pdf' . $expQ) ?>" class="btn-sm btn-sm-secondary">Export PDF</a>
         </div>

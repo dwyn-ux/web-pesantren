@@ -40,7 +40,7 @@ $authPages = [];
 $adminPages = [
     'admin', 'admin/dashboard',
     'admin/artikel', 'admin/artikel-tambah', 'admin/artikel-edit',
-    'admin/foto', 'admin/users', 'admin/psb', 'admin/dokumentasi', 'admin/alumni', 'admin/alumni-edit',    'admin/pengaturan',     'admin/berkas-lihat', 'admin/bukti-lihat', 'admin/testimoni', 'admin/jalur-potongan', 'admin/kelola-template', 'admin/kelola-gelombang', 'admin/verifikasi-berkas', 'admin/input-tes', 'admin/cicilan-verifikasi', 'admin/daftar-ulang', 'admin/voucher-alumni', 'admin/voucher-akashi', 'admin/pengurus', 'admin/ai',
+    'admin/foto', 'admin/users', 'admin/psb', 'admin/input-santri-baru', 'admin/dokumentasi', 'admin/alumni', 'admin/alumni-edit',    'admin/pengaturan',     'admin/berkas-lihat', 'admin/bukti-lihat', 'admin/testimoni', 'admin/jalur-potongan', 'admin/kelola-template', 'admin/kelola-gelombang', 'admin/verifikasi-berkas', 'admin/input-tes', 'admin/cicilan-verifikasi', 'admin/daftar-ulang', 'admin/voucher-alumni', 'admin/voucher-akashi', 'admin/pengurus', 'admin/ai',
 ];
 
 // ── Access Control ────────────────────────────────────────────
@@ -82,6 +82,7 @@ $pageMap = [
     'admin/foto'      => ROOT_PATH . '/admin/foto.php',
     'admin/users'     => ROOT_PATH . '/admin/users.php',
     'admin/psb'       => ROOT_PATH . '/admin/psb.php',
+    'admin/input-santri-baru' => ROOT_PATH . '/admin/input-santri-baru.php',
     'admin/dokumentasi' => ROOT_PATH . '/admin/dokumentasi.php',
     'admin/alumni'    => ROOT_PATH . '/admin/alumni.php',
     'admin/alumni-edit' => ROOT_PATH . '/admin/alumni-edit.php',
